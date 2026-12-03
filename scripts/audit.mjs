@@ -179,7 +179,7 @@ const missingInId = [...enKeys].filter((k) => !idKeys.has(k));
 check(
   missingInEn.length === 0 && missingInId.length === 0,
   `100% i18n key parity (${idKeys.size} keys in id & en)`,
-  `i18n mismatch — missing in en: [${missingInEn.join(", ")}], missing in id: [${missingInId.join(", ")}]`
+  `i18n mismatch: missing in en [${missingInEn.join(", ")}], missing in id [${missingInId.join(", ")}]`
 );
 
 const htmlI18nKeys = [
@@ -286,8 +286,18 @@ if (fs.existsSync(path.join(ROOT, "scripts", "package_gumroad.py")) || fs.exists
 }
 check(gumroadHits.length === 0, "Zero Gumroad references across codebase", `Found leftover Gumroad references: ${gumroadHits.join(", ")}`);
 
+// 12. Zero Em-Dash Check
+const readmeSrc = fs.existsSync(path.join(ROOT, "README.md")) ? fs.readFileSync(path.join(ROOT, "README.md"), "utf8") : "";
+const emDashHits = [];
+if (indexHtml.includes("\u2014")) emDashHits.push("index.html");
+if (combinedJs.includes("\u2014")) emDashHits.push("src/*.js");
+if (serverSrc.includes("\u2014")) emDashHits.push("server.js");
+if (readmeSrc.includes("\u2014")) emDashHits.push("README.md");
+if (nativeCombined.includes("\u2014")) emDashHits.push("AnimaxStudio.Native");
+check(emDashHits.length === 0, "Zero em-dash characters across codebase", `Em-dash found in: ${emDashHits.join(", ")}`);
+
 // Report
-console.log("\n=== Animax 3D Studio — Enterprise Audit ===");
+console.log("\n=== Animax 3D Studio: Enterprise Audit ===");
 for (const msg of passes) console.log(`  [PASS] ${msg}`);
 for (const msg of warnings) console.log(`  [WARN] ${msg}`);
 for (const msg of failures) console.error(`  [FAIL] ${msg}`);

@@ -79,11 +79,11 @@ export function evaluateEngineCompatibility(profileKey, stats, boundsSize, minY,
   if (profileKey !== "print3d") {
     checks.push({
       level: stats.hasUV ? "ok" : "warn",
-      text: stats.hasUV ? "UV Channel 0 tersedia untuk tekstur PBR." : "Tidak ada UV coordinates — tekstur tidak akan ter-mapping.",
+      text: stats.hasUV ? "UV Channel 0 tersedia untuk tekstur PBR." : "Tidak ada UV coordinates; tekstur tidak akan ter-mapping.",
     });
     checks.push({
       level: stats.hasSkin ? "ok" : "warn",
-      text: stats.hasSkin ? "Armature / Skinning terdeteksi (siap animasi)." : "Mesh statis (0 bones) — perlu rigging jika ingin animasi karakter.",
+      text: stats.hasSkin ? "Armature / Skinning terdeteksi (siap animasi)." : "Mesh statis (0 bones); perlu rigging jika ingin animasi karakter.",
     });
   } else {
     checks.push({
@@ -103,7 +103,7 @@ export function evaluateEngineCompatibility(profileKey, stats, boundsSize, minY,
   const grounded = Math.abs(minY) <= 0.06;
   checks.push({
     level: grounded ? "ok" : "warn",
-    text: grounded ? `Ground offset minY=${minY.toFixed(3)}m (dekat lantai 0).` : `Pivot dasar di minY=${minY.toFixed(3)}m — klik "Snap ke Lantai" sebelum ekspor.`,
+    text: grounded ? `Ground offset minY=${minY.toFixed(3)}m (dekat lantai 0).` : `Pivot dasar di minY=${minY.toFixed(3)}m; klik "Snap ke Lantai" sebelum ekspor.`,
   });
 
   return { profile, checks };

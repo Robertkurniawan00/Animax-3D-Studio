@@ -766,7 +766,7 @@ function loadHeroCharacter(filename) {
         const starter = createPrimitive("cube", "Starter_Cube.001", true);
         starter.position.set(0, 0.305, 0);
         selectObject(starter);
-        showToast("Starter scene ready — import or drop any 3D model", "info");
+        showToast("Starter scene ready - import or drop any 3D model", "info");
       } else {
         showToast(`Optional asset not found: ${filename}`, "info");
       }
@@ -1144,10 +1144,10 @@ function syncTransformInputs() {
   statVertices.textContent = stats.vertices.toLocaleString("en-US");
   statDims.textContent = `${size.x.toFixed(2)} × ${size.y.toFixed(2)} × ${size.z.toFixed(2)}`;
   statAttrs.textContent = obj.isPointLight ? "Light Source" : `${stats.hasUV ? "UV ✓" : "No UV"} • ${stats.hasNormal ? "Norm ✓" : "No Norm"}`;
-  statGround.textContent = box.isEmpty() ? "—" : `minY = ${box.min.y.toFixed(3)}m`;
+  statGround.textContent = box.isEmpty() ? "-" : `minY = ${box.min.y.toFixed(3)}m`;
 
   if (obj.isPointLight) {
-    statAreaVol.textContent = "—";
+    statAreaVol.textContent = "-";
     statTopology.textContent = "Light Emitter";
   } else {
     if (!obj.userData.cachedTopo || stats.triangles <= 40000) {

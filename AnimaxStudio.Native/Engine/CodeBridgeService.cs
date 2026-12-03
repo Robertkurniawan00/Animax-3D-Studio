@@ -75,8 +75,8 @@ public static class CodeBridgeService
 
         bool hasUvs = node.Parts.Exists(p => p.Uvs.Length >= 2);
         list.Add(new(hasUvs ? "ok" : "error", en
-            ? (hasUvs ? $"UV coordinates present ({verts:N0} vertices, {node.Parts.Count} material slot)." : "Missing UV coordinates — bake/unwrap recommended.")
-            : (hasUvs ? $"Koordinat UV tersedia ({verts:N0} vertex, {node.Parts.Count} slot material)." : "Koordinat UV kosong — perlu UV unwrap.")));
+            ? (hasUvs ? $"UV coordinates present ({verts:N0} vertices, {node.Parts.Count} material slot)." : "Missing UV coordinates (bake/unwrap recommended).")
+            : (hasUvs ? $"Koordinat UV tersedia ({verts:N0} vertex, {node.Parts.Count} slot material)." : "Koordinat UV kosong (perlu UV unwrap).")));
 
         return list;
     }
@@ -93,7 +93,7 @@ public static class CodeBridgeService
 
         return engineKey switch
         {
-            "unity" => $@"// Unity C# — Instantiate {objName}
+            "unity" => $@"// Unity C#: Instantiate {objName}
 using UnityEngine;
 
 public class Spawn{PathSafe(objName)} : MonoBehaviour {{
@@ -103,7 +103,7 @@ public class Spawn{PathSafe(objName)} : MonoBehaviour {{
         go.transform.localScale = new Vector3({sStr});
     }}
 }}",
-            "godot" => $@"# Godot 4 GDScript — Load {objName}
+            "godot" => $@"# Godot 4 GDScript: Load {objName}
 extends Node3D
 
 func _ready() -> void:
@@ -113,12 +113,12 @@ func _ready() -> void:
     inst.rotation_degrees = Vector3({rot.X.ToString("F1", CultureInfo.InvariantCulture)}, {rot.Y.ToString("F1", CultureInfo.InvariantCulture)}, {rot.Z.ToString("F1", CultureInfo.InvariantCulture)})
     inst.scale = Vector3({scl.X.ToString("F2", CultureInfo.InvariantCulture)}, {scl.Y.ToString("F2", CultureInfo.InvariantCulture)}, {scl.Z.ToString("F2", CultureInfo.InvariantCulture)})
     add_child(inst)",
-            "unreal" => $@"// Unreal Engine 5 C++ — Spawn {objName} (cm scale)
+            "unreal" => $@"// Unreal Engine 5 C++: Spawn {objName} (cm scale)
 FVector Location({(pos.X * 100f):F1}f, {(pos.Z * 100f):F1}f, {(pos.Y * 100f):F1}f);
 FRotator Rotation({rot.X:F1}f, {rot.Y:F1}f, {rot.Z:F1}f);
 FVector Scale({scl.X:F2}f, {scl.Z:F2}f, {scl.Y:F2}f);
 AActor* Spawned = GetWorld()->SpawnActor<AActor>(AssetClass, FTransform(Rotation, Location, Scale));",
-            "blender" => $@"# Blender Python (bpy) — Import {activeFile}
+            "blender" => $@"# Blender Python (bpy): Import {activeFile}
 import bpy, math
 
 bpy.ops.import_scene.gltf(filepath=r""{activeFile}"")
@@ -127,13 +127,13 @@ obj.name = ""{objName}""
 obj.location = ({pos.X:F2}, {pos.Z:F2}, {pos.Y:F2})
 obj.rotation_euler = (math.radians({rot.X:F1}), math.radians({rot.Z:F1}), math.radians({rot.Y:F1}))
 obj.scale = ({scl.X:F2}, {scl.Z:F2}, {scl.Y:F2})",
-            "babylon" => $@"// Babylon.js — ImportMesh {activeFile}
+            "babylon" => $@"// Babylon.js: ImportMesh {activeFile}
 BABYLON.SceneLoader.ImportMesh("""", ""./"", ""{activeFile}"", scene, (meshes) => {{
     const root = meshes[0];
     root.position = new BABYLON.Vector3({pos.X:F2}, {pos.Y:F2}, {pos.Z:F2});
     root.scaling = new BABYLON.Vector3({scl.X:F2}, {scl.Y:F2}, {scl.Z:F2});
 }});",
-            _ => $@"// Three.js ES Module — Load {activeFile}
+            _ => $@"// Three.js ES Module: Load {activeFile}
 import {{ GLTFLoader }} from 'three/addons/loaders/GLTFLoader.js';
 
 new GLTFLoader().load('./{activeFile}', (gltf) => {{

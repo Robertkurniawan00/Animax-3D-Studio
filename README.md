@@ -11,10 +11,10 @@
 
 ## Structure
 
-- `index.html`, `src/` — Browser studio built on Three.js ES modules
-- `server.js` — Local Node.js static and metadata server
-- `AnimaxStudio.Native/` — Native Windows desktop app (C# .NET 8 WPF + OpenGL 3.3 Core)
-- `scripts/audit.mjs` — Static syntax, DOM/CSS, i18n, and codebase audit
+- `index.html`, `src/`: Browser studio built on Three.js ES modules
+- `server.js`: Local Node.js static and metadata server
+- `AnimaxStudio.Native/`: Native Windows desktop app (C# .NET 8 WPF + OpenGL 3.3 Core)
+- `scripts/audit.mjs`: Static syntax, DOM/CSS, i18n, and codebase audit
 
 ## Usage
 
