@@ -1,25 +1,41 @@
 # Animax 3D Studio
 
-Aplikasi **3D Modeling, Mesh Editing, Topology Inspection & Multi-Engine Pipeline** (Web Three.js + Native Windows C# .NET 8 WPF & OpenGL 3.3 Core).
+3D modeling, mesh editing, topology inspection, and multi-engine export studio available as a local Three.js web app and a native Windows .NET 8 WPF + OpenGL 3.3 Core desktop application.
 
-## Fitur Utama
-- **Modeling & Editing:** Primitif (`Cube`, `UV Sphere`, `Cylinder`, `Cone`, `Icosahedron`, `Torus`, `Plane`, `Point Light`), Edit Mode (`Tab`) dengan *Proportional Soft-Selection*, **Subdivide (1→4)**, **Laplacian Smooth**, **Mirror X**, **Flip Normals**, **Center Pivot**, **Normalize Scale (1.70m)**, **Procedural Modifiers** (`Twist`, `Taper`, `Noise`, `Spherify`), dan **LOD Decimate / Restore**.
-- **Material & Viewport:** PBR Metallic-Roughness + Normal Map, Shadow Map 2048×2048 PCF (Native), Preset Material PBR (*Matte, Metal, Ceramic, Neon*), MatCap, Wire, Clay, Sculpt, Normal, UV, Toon, Quad-View, serta *UI Theme Customizer* + dwibahasa `ID`/`EN`.
-- **Analitika Geometri & Engine Pipeline:** Luas permukaan ($\text{m}^2$), volume ($\text{cm}^3$), status *Watertight* (*open/non-manifold edges*), audit kesiapan Unity/UE5/Godot/Blender/Three.js/3D Print, Code Bridge, ekspor `.glb/.obj/.stl/.ply`, serta CLI batch `--process` pada `AnimaxStudio.exe`.
+## Features
 
-## Cara Menjalankan
-1. **Web Studio & API (`server.js`):**
-   ```bash
-   npm install
-   npm start
-   ```
-   Buka `http://127.0.0.1:4173`. Endpoint tersedia: `/api/health`, `/api/assets`, `/api/capabilities`.
-2. **Aplikasi Native Windows (.NET 8 SDK):**
-   ```bash
-   npm run native:publish
-   ```
-   Lalu jalankan `AnimaxStudio.Native/publish/AnimaxStudio.exe` atau mode CLI batch:
-   ```bash
-   AnimaxStudio.exe --process input.obj output.glb --smooth --decimate 0.5 --normalize 1.7
-   ```
-3. **Audit Kode & Test:** `npm run audit` dan `npm run native:test`.
+- **Modeling & Mesh Editing**: Primitives (`Cube`, `UV Sphere`, `Cylinder`, `Cone`, `Icosahedron`, `Torus`, `Plane`, `Point Light`), transform tools (`G`/`R`/`S`), Edit Mode (`Tab`) with proportional soft-selection radius, 1-to-4 midpoint subdivision, Laplacian smoothing, X-axis mirror, normal flip, pivot centering, `1.70m` scale normalization, procedural deformers (`Twist`, `Taper`, `Noise`, `Spherify`), and LOD decimation with restore.
+- **Viewport & Materials**: PBR metallic-roughness with normal mapping, 2048x2048 PCF directional shadow mapping (native desktop), PBR presets (`Matte Plastic`, `Brushed Metal`, `Gloss Ceramic`, `Emissive Neon`), MatCap presets, Wireframe, Clay, Sculpt, World Normal, UV Checker, Toon, Quad-View, theme customizer, and `ID`/`EN` localization.
+- **Topology & Engine Pipeline**: Surface area (`m^2`), signed volume (`cm^3`), manifold edge checks (open/non-manifold edge counts and watertight check), target checks for Unity, Unreal Engine 5, Godot 4, Blender, Three.js, and 3D printing (`.stl`), multi-engine code snippets, and PNG / 4-in-1 model sheet capture.
+- **Formats**: Import `.glb`, `.gltf`, `.obj` + `.mtl`, `.stl`, `.ply`, `.dae`, `.3mf` (plus `.fbx` in the web app); export `.glb`, `.obj`, `.stl`, `.ply` (plus `.gltf` and `.usdz` in the web app).
+
+## Structure
+
+- `index.html`, `src/` — Browser studio built on Three.js ES modules
+- `server.js` — Local Node.js static and metadata server
+- `AnimaxStudio.Native/` — Native Windows desktop app (C# .NET 8 WPF + OpenGL 3.3 Core)
+- `scripts/audit.mjs` — Static syntax, DOM/CSS, i18n, and codebase audit
+
+## Usage
+
+### Web Studio
+```bash
+npm install
+npm start
+```
+Open `http://127.0.0.1:4173`. Server endpoints: `/api/health`, `/api/assets`, `/api/capabilities`.
+
+### Native Windows App (.NET 8 SDK)
+```bash
+npm run native:publish
+```
+Run `AnimaxStudio.Native/publish/AnimaxStudio.exe`, or use the headless batch CLI:
+```bash
+AnimaxStudio.exe --process input.obj output.glb --smooth --decimate 0.5 --normalize 1.7
+```
+
+### Verification
+```bash
+npm run audit
+npm run native:test
+```
