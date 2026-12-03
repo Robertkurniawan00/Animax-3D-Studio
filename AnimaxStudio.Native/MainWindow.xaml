@@ -109,9 +109,7 @@
 
           <Menu Background="Transparent" Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center">
             <MenuItem x:Name="MenuFile" Header="File" Background="{DynamicResource PanelBrush}">
-              <MenuItem Header="Load Adventurer Mage (PBR)" Click="LoadHeroPbr_Click" Foreground="#111827" />
-              <MenuItem Header="Load Adventurer Mage (Clay)" Click="LoadHeroClay_Click" Foreground="#111827" />
-              <Separator />
+              <MenuItem Header="New Starter Scene (Humanoid)" Click="NewStarterScene_Click" Foreground="#111827" />
               <MenuItem Header="Import 3D (.glb/.gltf/.obj/.stl/.ply/.3mf/.dae)" Click="Import3D_Click" Foreground="#111827" />
               <Separator />
               <MenuItem Header="Export .GLB (glTF 2.0)" Click="ExportGlb_Click" Foreground="#111827" />
@@ -126,6 +124,13 @@
               <MenuItem Header="Render 4-in-1 Model Sheet" Click="CaptureSheet_Click" Foreground="#111827" />
             </MenuItem>
             <MenuItem x:Name="MenuAdd" Header="Add" Background="{DynamicResource PanelBrush}">
+              <MenuItem Header="Humanoid Blockout" Tag="humanoid" Click="AddPrefab_Click" Foreground="#111827" />
+              <MenuItem Header="Modular Sword" Tag="sword" Click="AddPrefab_Click" Foreground="#111827" />
+              <MenuItem Header="Stylized Tree" Tag="tree" Click="AddPrefab_Click" Foreground="#111827" />
+              <MenuItem Header="Stylized Rock" Tag="rock" Click="AddPrefab_Click" Foreground="#111827" />
+              <MenuItem Header="Potion Flask (Lathe)" Tag="potion" Click="AddPrefab_Click" Foreground="#111827" />
+              <MenuItem Header="Image to 3D Relief (.png/.jpg)" Click="ImageToRelief_Click" Foreground="#111827" />
+              <Separator />
               <MenuItem Header="Cube" Tag="cube" Click="AddPrimitive_Click" Foreground="#111827" />
               <MenuItem Header="UV Sphere" Tag="sphere" Click="AddPrimitive_Click" Foreground="#111827" />
               <MenuItem Header="Cylinder" Tag="cylinder" Click="AddPrimitive_Click" Foreground="#111827" />

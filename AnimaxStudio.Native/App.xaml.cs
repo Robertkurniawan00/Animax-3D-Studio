@@ -96,21 +96,6 @@ public partial class App : Application
 
     private static void RunHeadlessVerification()
     {
-        string root = Environment.CurrentDirectory;
-        string glbPbr = Path.Combine(root, "adventurer_character_3d.glb");
-        string glbClay = Path.Combine(root, "adventurer_character_3d (1).glb");
-        string objPath = Path.Combine(root, "adventurer_character_3d.obj");
-
-        var nodePbr = ModelIO.ImportFile(glbPbr);
-        ModelIO.NormalizeHeroCharacter(nodePbr);
-        if (nodePbr.TotalTriangles < 1000) throw new InvalidOperationException("PBR GLB triangle count too low.");
-
-        var nodeClay = ModelIO.ImportFile(glbClay);
-        if (nodeClay.TotalTriangles < 1000) throw new InvalidOperationException("Clay GLB triangle count too low.");
-
-        var nodeObj = ModelIO.ImportFile(objPath);
-        if (nodeObj.TotalTriangles < 1000) throw new InvalidOperationException("OBJ triangle count too low.");
-
         var cube = GeometryOps.CreatePrimitiveNode("cube", "TestCube");
         var cubeTopo = GeometryOps.ComputeTopologyMetrics(cube);
         if (!cubeTopo.IsWatertight || cubeTopo.VolumeCm3 < 200000)
@@ -136,6 +121,15 @@ public partial class App : Application
         if (!GeometryOps.MirrorNodeX(cube) || !GeometryOps.FlipNormalsNode(cube) || !GeometryOps.CenterPivotNode(cube))
             throw new InvalidOperationException("Mirror/Flip/CenterPivot failed.");
 
+        var humanoid = GeometryOps.CreatePrefabNode("humanoid", "TestHumanoid");
+        var sword = GeometryOps.CreatePrefabNode("sword", "TestSword");
+        var rock = GeometryOps.CreatePrefabNode("rock", "TestRock");
+        byte[] dummyRgba = new byte[16 * 16 * 4];
+        for (int i = 0; i < dummyRgba.Length; i += 4) { dummyRgba[i] = 200; dummyRgba[i + 1] = 180; dummyRgba[i + 2] = 160; dummyRgba[i + 3] = 255; }
+        var relief = GeometryOps.CreateImageReliefNode(dummyRgba, 16, 16, "TestRelief");
+        if (humanoid.TotalTriangles < 200 || sword.TotalTriangles < 40 || rock.TotalTriangles < 40 || relief.TotalTriangles < 100)
+            throw new InvalidOperationException("Prefab or ImageRelief verification failed.");
+
         string tmpDir = Path.Combine(Path.GetTempPath(), "animax_native_verify_" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tmpDir);
         try
@@ -155,6 +149,6 @@ public partial class App : Application
             Directory.Delete(tmpDir, true);
         }
 
-        Console.WriteLine($"SELF-TEST PASS | PBR={nodePbr.TotalTriangles} tris | Clay={nodeClay.TotalTriangles} tris | OBJ={nodeObj.TotalTriangles} tris | Cube={cube.TotalTriangles} tris");
+        Console.WriteLine($"SELF-TEST PASS | Cube={cube.TotalTriangles} tris | Humanoid={humanoid.TotalTriangles} tris | Relief={relief.TotalTriangles} tris");
     }
 }

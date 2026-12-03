@@ -39,7 +39,7 @@ public partial class MainWindow : Window
 
     private UiThemeConfig _themeConfig = new();
     private string _lang = "id";
-    private string _activeCharacterFile = "adventurer_character_3d.glb";
+    private string _activeCharacterFile = "animax_asset.glb";
     private string _projectRootDir = Environment.CurrentDirectory;
     private int _objectCounter = 1;
     private bool _suppressUiEvents;
@@ -62,7 +62,7 @@ public partial class MainWindow : Window
             var dir = new DirectoryInfo(seed);
             for (int i = 0; i < 6 && dir != null; i++)
             {
-                if (File.Exists(Path.Combine(dir.FullName, "adventurer_character_3d.glb")))
+                if (File.Exists(Path.Combine(dir.FullName, "package.json")) || Directory.Exists(Path.Combine(dir.FullName, "AnimaxStudio.Native")))
                     return dir.FullName;
                 dir = dir.Parent;
             }
@@ -97,12 +97,14 @@ public partial class MainWindow : Window
         _pedestalNode = GeometryOps.CreatePedestalNode();
         _sceneNodes.Add(_pedestalNode);
 
-        // Load Hero GLB automatically if present
-        string heroPath = Path.Combine(_projectRootDir, _activeCharacterFile);
-        if (File.Exists(heroPath)) LoadHeroCharacter(_activeCharacterFile);
+        // Load first disk GLB automatically if present, otherwise start with Humanoid Blockout
+        string? firstGlb = Directory.Exists(_projectRootDir)
+            ? Directory.GetFiles(_projectRootDir, "*.glb").FirstOrDefault()
+            : null;
+        if (!string.IsNullOrEmpty(firstGlb)) LoadHeroCharacter(Path.GetFileName(firstGlb));
         else
         {
-            var fallback = GeometryOps.CreatePrimitiveNode("cube", "Starter_Cube.001");
+            var fallback = GeometryOps.CreatePrefabNode("humanoid", "Starter_Humanoid.001");
             _sceneNodes.Add(fallback);
             SelectNode(fallback);
         }
@@ -142,7 +144,7 @@ public partial class MainWindow : Window
             }
 
             var loaded = ModelIO.ImportFile(fullPath);
-            loaded.Name = fileName.Contains("(1)") ? "Adventurer_Mage_Clay" : "Adventurer_Mage_PBR";
+            loaded.Name = Path.GetFileNameWithoutExtension(fileName);
             loaded.IsHeroCharacter = true;
             ModelIO.NormalizeHeroCharacter(loaded);
 
@@ -352,6 +354,46 @@ public partial class MainWindow : Window
         RefreshOutliner();
         RefreshSceneTelemetry();
         ShowToast($"Added {label}");
+    }
+
+    private void AddPrefab_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not MenuItem { Tag: string type }) return;
+        string label = $"{char.ToUpper(type[0])}{type[1..]}.{_objectCounter++:D3}";
+        var node = GeometryOps.CreatePrefabNode(type, label);
+        if (_heroNode != null) node.Position = new Vec3(0.95f, 0f, 0f);
+        _sceneNodes.Add(node);
+        SelectNode(node);
+        RefreshOutliner();
+        RefreshSceneTelemetry();
+        ShowToast($"Created {label}");
+    }
+
+    private void ImageToRelief_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new OpenFileDialog
+        {
+            Title = "Choose 2D Image for 3D Relief",
+            Filter = "Images (*.png;*.jpg;*.jpeg;*.bmp)|*.png;*.jpg;*.jpeg;*.bmp"
+        };
+        if (dlg.ShowDialog() != true) return;
+        try
+        {
+            var img = ModelIO.DecodeImageBytes(File.ReadAllBytes(dlg.FileName));
+            if (img == null) throw new InvalidOperationException("Unsupported or unreadable image format.");
+            string name = $"{Path.GetFileNameWithoutExtension(dlg.FileName)}_Relief.{_objectCounter++:D3}";
+            var node = GeometryOps.CreateImageReliefNode(img.Rgba, img.Width, img.Height, name);
+            if (_heroNode != null) node.Position = new Vec3(0.95f, 0f, 0f);
+            _sceneNodes.Add(node);
+            SelectNode(node);
+            RefreshOutliner();
+            RefreshSceneTelemetry();
+            ShowToast($"Created 3D Relief: {name}");
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"Image-to-3D failed:\n{ex.Message}", "Animax 3D Studio", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
     }
 
     private void Duplicate_Click(object sender, RoutedEventArgs e)
@@ -1004,8 +1046,23 @@ public partial class MainWindow : Window
     }
 
     // ==================== FILE I/O & DIALOGS ====================
-    private void LoadHeroPbr_Click(object sender, RoutedEventArgs e) => LoadHeroCharacter("adventurer_character_3d.glb");
-    private void LoadHeroClay_Click(object sender, RoutedEventArgs e) => LoadHeroCharacter("adventurer_character_3d (1).glb");
+    private void NewStarterScene_Click(object sender, RoutedEventArgs e)
+    {
+        foreach (var n in _sceneNodes.Where(n => !n.IsPedestal).ToList())
+        {
+            ViewportHost.ReleaseNodeGpu(n);
+            _sceneNodes.Remove(n);
+        }
+        _heroNode = null;
+        _activeCharacterFile = "animax_asset.glb";
+        var starter = GeometryOps.CreatePrefabNode("humanoid", $"Starter_Humanoid.{_objectCounter++:D3}");
+        _sceneNodes.Add(starter);
+        SelectNode(starter);
+        RefreshOutliner();
+        RefreshSceneTelemetry();
+        RefreshEngineAuditAndCode();
+        ShowToast("Created starter Humanoid scene");
+    }
 
     private void Import3D_Click(object sender, RoutedEventArgs e)
     {

@@ -14,6 +14,18 @@ import { evaluateEngineCompatibility } from "./engineAudit.js";
 import { THEME_PRESETS, loadSavedThemeConfig, applyUiTheme } from "./theme.js";
 import { renderSceneOutliner } from "./outliner.js";
 import {
+  LATHE_PRESETS,
+  createHumanoidBlockout,
+  createModularSword,
+  createStylizedTree,
+  createStylizedRock,
+  createLatheMeshFromPoints,
+  buildImageReliefMesh,
+  buildSvgExtrudeGroup,
+  buildRasterCutoutExtrudeMesh,
+} from "./creators.js";
+import { fetchAiProviderStatus, requestConceptImage, requestAi3dModel } from "./aiBridge.js";
+import {
   MAX_EDIT_VERTICES,
   MAX_MOD_VERTICES,
   initBaseGeometryData,
@@ -101,7 +113,7 @@ const state = {
   selectedVertexHandle: null,
   editTargetMesh: null,
   softEditRadius: 0,
-  activeCharacterFile: "adventurer_character_3d.glb",
+  activeCharacterFile: "animax_asset.glb",
   refObjectUrl: null,
   customEnvMap: null,
   animMixer: null,
@@ -727,7 +739,7 @@ function loadHeroCharacter(filename) {
     `./${encodeURIComponent(filename)}`,
     (gltf) => {
       const wrapper = new THREE.Group();
-      wrapper.name = filename.includes("(1)") ? "Adventurer_Mage_Geo" : "Adventurer_Mage_PBR";
+      wrapper.name = filename.replace(/^.*[\\/]/, "").replace(/\.[^/.]+$/, "") || "Studio_Model";
       wrapper.userData.isSceneObject = true;
       wrapper.userData.isHeroCharacter = true;
       wrapper.userData.primitiveType = "hero";
@@ -763,10 +775,9 @@ function loadHeroCharacter(filename) {
     () => {
       loadingOverlay.classList.add("hidden");
       if (!heroCharacterObject) {
-        const starter = createPrimitive("cube", "Starter_Cube.001", true);
-        starter.position.set(0, 0.305, 0);
-        selectObject(starter);
-        showToast("Starter scene ready - import or drop any 3D model", "info");
+        const starter = spawnPrefabObject("humanoid", true);
+        switchInspectorTab("create");
+        showToast("Starter humanoid ready - create, import, or generate 3D", "info");
       } else {
         showToast(`Optional asset not found: ${filename}`, "info");
       }
@@ -825,6 +836,7 @@ function createPrimitive(type, customName = null, skipUndo = false) {
 
 function handleDisk3DImport(file) {
   showToast(`Importing ${file.name}...`);
+  state.activeCharacterFile = file.name;
   import3DFileFromDisk(
     file,
     (root, animations) => {
@@ -1456,6 +1468,11 @@ function updateHudText() {
 // ==================== 360° TURNTABLE VIDEO RECORDER ====================
 const recState = { active: false, recorder: null, stream: null, chunks: [], elapsed: 0, duration: 6.0, startRotY: 0, prevHelpers: null };
 
+function getActiveAssetSlug() {
+  const raw = state.selectedObject?.name || "animax_asset";
+  return raw.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || "animax_asset";
+}
+
 function toggleTurntableRecording() {
   if (recState.active) return stopTurntableRecording();
   if (typeof MediaRecorder === "undefined" || typeof canvas.captureStream !== "function") {
@@ -1487,7 +1504,7 @@ function toggleTurntableRecording() {
   recorder.onstop = () => {
     const blob = new Blob(recState.chunks, { type: "video/webm" });
     if (blob.size > 0) {
-      downloadBlob(blob, `adventurer_mage_turntable_360_${Date.now()}.webm`);
+      downloadBlob(blob, `${getActiveAssetSlug()}_turntable_360_${Date.now()}.webm`);
       showToast("Saved turntable .webm!", "success");
     }
     recState.chunks = [];
@@ -1542,7 +1559,7 @@ function triggerPngCapture() {
     targetW = w;
     targetH = h;
   }
-  const filename = `adventurer_mage_${state.shading}_${state.cameraPreset}_${targetW}x${targetH}.png`;
+  const filename = `${getActiveAssetSlug()}_${state.shading}_${state.cameraPreset}_${targetW}x${targetH}.png`;
   return captureCanvasPng(getExportRenderContext(), targetW, targetH, filename).then(() => {
     if (state.quadView) resizeViewport();
   });
@@ -1560,7 +1577,7 @@ async function triggerTurnaroundPack() {
   for (const view of views) {
     applyCameraPreset(view, true);
     await new Promise((r) => setTimeout(r, 80));
-    await captureCanvasPng(getExportRenderContext(), 1920, 1080, `adventurer_mage_turnaround_${view}_1920x1080.png`);
+    await captureCanvasPng(getExportRenderContext(), 1920, 1080, `${getActiveAssetSlug()}_turnaround_${view}_1920x1080.png`);
   }
   if (heroCharacterObject) heroCharacterObject.rotation.y = prevRotY;
   state.turntable = prevTurntable;
@@ -1873,8 +1890,7 @@ function openThemeModal() {
 document.querySelectorAll("[data-action]").forEach((btn) => {
   btn.addEventListener("click", () => {
     const act = btn.dataset.action;
-    if (act === "load-pbr") loadHeroCharacter("adventurer_character_3d.glb");
-    else if (act === "load-geo") loadHeroCharacter("adventurer_character_3d (1).glb");
+    if (act === "new-scene") resetToStarterHumanoidScene();
     else if (act === "import-3d") document.getElementById("fileImport3d").click();
     else if (act === "load-hdri") document.getElementById("fileLoadHdri").click();
     else if (act === "load-ref") document.getElementById("fileLoadRef").click();
@@ -1992,17 +2008,46 @@ document.getElementById("btnDelete").addEventListener("click", deleteSelectedObj
 document.getElementById("btnUndo").addEventListener("click", undo);
 document.getElementById("btnRedo").addEventListener("click", redo);
 
+function switchInspectorTab(tabKey) {
+  document.querySelectorAll(".tab-btn").forEach((tBtn) => tBtn.classList.toggle("active", tBtn.dataset.tab === tabKey));
+  document.querySelectorAll(".tab-panel").forEach((p) => p.classList.add("hidden"));
+  const panel = document.getElementById(`tab-${tabKey}`);
+  if (panel) panel.classList.remove("hidden");
+  if (tabKey === "code") {
+    refreshEngineAudit();
+    refreshCodeBridge();
+  }
+}
+
 document.querySelectorAll(".tab-btn").forEach((tab) => {
-  tab.addEventListener("click", () => {
-    document.querySelectorAll(".tab-btn").forEach((tBtn) => tBtn.classList.toggle("active", tBtn === tab));
-    document.querySelectorAll(".tab-panel").forEach((p) => p.classList.add("hidden"));
-    document.getElementById(`tab-${tab.dataset.tab}`).classList.remove("hidden");
-    if (tab.dataset.tab === "code") {
-      refreshEngineAudit();
-      refreshCodeBridge();
-    }
-  });
+  tab.addEventListener("click", () => switchInspectorTab(tab.dataset.tab));
 });
+
+function spawnPrefabObject(prefabKey, skipUndo = false) {
+  const heightVal = Number(document.getElementById("prefabScale")?.value || 1.7);
+  const detailVal = Number(document.getElementById("prefabDetail")?.value || 1.0);
+  let root;
+  if (prefabKey === "humanoid") {
+    root = createHumanoidBlockout({ height: heightVal, bulk: detailVal, headRatio: 1.0 });
+  } else if (prefabKey === "sword") {
+    root = createModularSword({ bladeLength: heightVal * 0.52, bladeWidth: 0.08 * detailVal, guardWidth: 0.28 * detailVal });
+  } else if (prefabKey === "tree") {
+    root = createStylizedTree({ height: heightVal * 1.1, canopyClusters: Math.round(detailVal * 4) });
+  } else {
+    root = createStylizedRock({ radius: heightVal * 0.28, detail: detailVal >= 1.2 ? 3 : 2, irregularity: 0.24 * detailVal });
+  }
+  const suffix = String(state.objectCounter++).padStart(3, "0");
+  root.name = `${root.name}.${suffix}`;
+  root.userData.isSceneObject = true;
+  root.userData.primitiveType = prefabKey;
+  root.traverse((child) => {
+    if (child.isMesh) initBaseGeometryData(child);
+  });
+  if (heroCharacterObject) root.position.set(0.85, 0, 0);
+  snapObjectToFloor(root);
+  registerSceneObject(root, { skipUndo, toastMsg: skipUndo ? null : `Created ${root.name}` });
+  return root;
+}
 
 document.getElementById("btnDecimateLod").addEventListener("click", decimateSelectedLod);
 document.getElementById("btnRestoreLod").addEventListener("click", restoreOriginalLod);
@@ -2060,8 +2105,9 @@ document.getElementById("btnDownloadCode").addEventListener("click", () => {
   const key = document.getElementById("codeEngineSelect").value;
   const meta = ENGINE_META[key] || ENGINE_META["three-js"];
   const code = document.getElementById("codePreviewBox").textContent;
-  downloadBlob(new Blob([code], { type: "text/plain;charset=utf-8" }), `adventurer_mage_${key}${meta.ext}`);
-  showToast(`Downloaded adventurer_mage_${key}${meta.ext}`, "success");
+  const dlName = `${getActiveAssetSlug()}_${key}${meta.ext}`;
+  downloadBlob(new Blob([code], { type: "text/plain;charset=utf-8" }), dlName);
+  showToast(`Downloaded ${dlName}`, "success");
 });
 
 document.getElementById("bookmarkGrid").addEventListener("click", (e) => {
@@ -2515,6 +2561,315 @@ function animate() {
   }
 }
 
+function initCreateStudio() {
+  let source2dDataUrl = "";
+  let source2dImage = null;
+  let source2dSvgText = "";
+  let source2dName = "Asset_2D";
+  let lathePoints = LATHE_PRESETS.potion.map((p) => ({ ...p }));
+
+  const previewImg = document.getElementById("preview2dImg");
+  const statusEl = document.getElementById("ai3dStatusText");
+  const envStatusEl = document.getElementById("ai3dEnvStatus");
+  const latheCanvas = document.getElementById("lathePadCanvas");
+  const lCtx = latheCanvas.getContext("2d");
+
+  const redrawLathePad = () => {
+    const w = latheCanvas.width;
+    const h = latheCanvas.height;
+    lCtx.clearRect(0, 0, w, h);
+    lCtx.fillStyle = "#14161b";
+    lCtx.fillRect(0, 0, w, h);
+    // Center axis line
+    lCtx.strokeStyle = "#38bdf8";
+    lCtx.lineWidth = 1.5;
+    lCtx.setLineDash([4, 3]);
+    lCtx.beginPath();
+    lCtx.moveTo(16, 8);
+    lCtx.lineTo(16, h - 8);
+    lCtx.stroke();
+    lCtx.setLineDash([]);
+
+    if (lathePoints.length >= 2) {
+      const toX = (nx) => 16 + nx * (w - 32);
+      const toY = (ny) => h - 10 - ny * (h - 20);
+      lCtx.strokeStyle = "#e87d0d";
+      lCtx.lineWidth = 2.5;
+      lCtx.beginPath();
+      lathePoints.forEach((pt, idx) => {
+        if (idx === 0) lCtx.moveTo(toX(pt.x), toY(pt.y));
+        else lCtx.lineTo(toX(pt.x), toY(pt.y));
+      });
+      lCtx.stroke();
+      lCtx.fillStyle = "#fde68a";
+      lathePoints.forEach((pt) => {
+        lCtx.beginPath();
+        lCtx.arc(toX(pt.x), toY(pt.y), 2.5, 0, Math.PI * 2);
+        lCtx.fill();
+      });
+    }
+  };
+
+  redrawLathePad();
+
+  let drawingLathe = false;
+  const pushLathePointer = (evt) => {
+    const rect = latheCanvas.getBoundingClientRect();
+    const nx = Math.max(0, Math.min(0.62, (evt.clientX - rect.left - 16) / Math.max(1, rect.width - 32)));
+    const ny = Math.max(0, Math.min(1.0, (rect.bottom - evt.clientY - 10) / Math.max(1, rect.height - 20)));
+    lathePoints.push({ x: nx, y: ny });
+    redrawLathePad();
+  };
+
+  latheCanvas.addEventListener("pointerdown", (e) => {
+    drawingLathe = true;
+    lathePoints = [];
+    document.querySelectorAll("[data-lathe-preset]").forEach((b) => b.classList.remove("active"));
+    pushLathePointer(e);
+  });
+  latheCanvas.addEventListener("pointermove", (e) => { if (drawingLathe) pushLathePointer(e); });
+  window.addEventListener("pointerup", () => { drawingLathe = false; });
+
+  document.querySelectorAll("[data-lathe-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const key = btn.dataset.lathePreset;
+      document.querySelectorAll("[data-lathe-preset]").forEach((b) => b.classList.toggle("active", b === btn));
+      lathePoints = (LATHE_PRESETS[key] || LATHE_PRESETS.potion).map((p) => ({ ...p }));
+      redrawLathePad();
+    });
+  });
+
+  document.getElementById("btnClearLathe").addEventListener("click", () => {
+    lathePoints = [{ x: 0, y: 0 }, { x: 0.25, y: 0.4 }, { x: 0.12, y: 0.9 }, { x: 0, y: 0.95 }];
+    redrawLathePad();
+  });
+
+  document.getElementById("btnGenLathe").addEventListener("click", () => {
+    const sorted = [...lathePoints].sort((a, b) => a.y - b.y);
+    const scale = Number(document.getElementById("prefabScale").value || 1.1);
+    const mesh = createLatheMeshFromPoints(sorted, {
+      name: `Lathe_${String(state.objectCounter++).padStart(3, "0")}`,
+      segments: 36,
+      heightScale: Math.max(0.6, scale * 0.65),
+    });
+    mesh.userData.isSceneObject = true;
+    mesh.userData.primitiveType = "lathe";
+    initBaseGeometryData(mesh);
+    if (heroCharacterObject) mesh.position.set(0.85, 0, 0);
+    snapObjectToFloor(mesh);
+    registerSceneObject(mesh, { toastMsg: `Built ${mesh.name}` });
+  });
+
+  document.getElementById("prefabScale").addEventListener("input", (e) => {
+    document.getElementById("valPrefabScale").textContent = `${Number(e.target.value).toFixed(2)}m`;
+  });
+  document.getElementById("prefabDetail").addEventListener("input", (e) => {
+    document.getElementById("valPrefabDetail").textContent = Number(e.target.value).toFixed(2);
+  });
+  document.querySelectorAll("[data-prefab]").forEach((btn) => {
+    btn.addEventListener("click", () => spawnPrefabObject(btn.dataset.prefab));
+  });
+
+  document.getElementById("inp2dDepth").addEventListener("input", (e) => {
+    document.getElementById("val2dDepth").textContent = `${Number(e.target.value).toFixed(2)}m`;
+  });
+  document.getElementById("inp2dRes").addEventListener("input", (e) => {
+    document.getElementById("val2dRes").textContent = e.target.value;
+  });
+
+  const set2dPreview = (dataUrl, label) => {
+    source2dDataUrl = dataUrl;
+    source2dSvgText = "";
+    source2dName = label || "Concept_2D";
+    previewImg.src = dataUrl;
+    previewImg.classList.remove("hidden");
+    const img = new Image();
+    img.onload = () => { source2dImage = img; };
+    img.src = dataUrl;
+  };
+
+  document.getElementById("btnPick2dSource").addEventListener("click", () => document.getElementById("file2dTo3d").click());
+  document.getElementById("file2dTo3d").addEventListener("change", (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    source2dName = file.name.replace(/\.[^/.]+$/, "");
+    const reader = new FileReader();
+    if (file.name.toLowerCase().endsWith(".svg")) {
+      reader.onload = () => {
+        source2dSvgText = String(reader.result || "");
+        const svgBlobUrl = URL.createObjectURL(file);
+        previewImg.src = svgBlobUrl;
+        previewImg.classList.remove("hidden");
+        showToast(`SVG ready: ${file.name}`, "success");
+      };
+      reader.readAsText(file);
+    } else {
+      reader.onload = () => {
+        set2dPreview(String(reader.result || ""), source2dName);
+        showToast(`Image ready: ${file.name}`, "success");
+      };
+      reader.readAsDataURL(file);
+    }
+    e.target.value = "";
+  });
+
+  document.getElementById("btnGenRelief").addEventListener("click", () => {
+    if (!source2dImage) return showToast("Choose a PNG/JPG image first", "error");
+    const mesh = buildImageReliefMesh(source2dImage, {
+      depth: Number(document.getElementById("inp2dDepth").value),
+      resolution: Number(document.getElementById("inp2dRes").value),
+      invert: document.getElementById("chk2dInvert").checked,
+      name: `${source2dName}_Relief`,
+    });
+    mesh.userData.isSceneObject = true;
+    mesh.userData.primitiveType = "relief";
+    if (heroCharacterObject) mesh.position.set(0.85, 0, 0);
+    snapObjectToFloor(mesh);
+    registerSceneObject(mesh, { toastMsg: `Generated 3D Relief (${mesh.name})` });
+  });
+
+  document.getElementById("btnGenCutout").addEventListener("click", () => {
+    const depth = Number(document.getElementById("inp2dDepth").value);
+    const res = Number(document.getElementById("inp2dRes").value);
+    let obj;
+    try {
+      if (source2dSvgText) {
+        obj = buildSvgExtrudeGroup(source2dSvgText, { depth, name: `${source2dName}_SVG` });
+      } else if (source2dImage) {
+        obj = buildRasterCutoutExtrudeMesh(source2dImage, { depth, grid: res, name: `${source2dName}_Cutout` });
+      } else {
+        return showToast("Choose PNG/JPG/SVG or generate a Concept image first", "error");
+      }
+      obj.userData.isSceneObject = true;
+      obj.userData.primitiveType = "cutout";
+      if (heroCharacterObject) obj.position.set(0.85, 0, 0);
+      snapObjectToFloor(obj);
+      registerSceneObject(obj, { toastMsg: `Extruded 3D Cutout (${obj.name})` });
+    } catch (err) {
+      showToast(err?.message || "Extrude failed", "error");
+    }
+  });
+
+  fetchAiProviderStatus().then((st) => {
+    const ready = [];
+    if (st.workerConfigured) ready.push("Worker");
+    if (st.meshyConfigured) ready.push("Meshy");
+    if (st.tripoConfigured) ready.push("Tripo");
+    if (st.geminiConfigured) ready.push("Gemini");
+    envStatusEl.textContent = ready.length > 0 ? `Server .env ready: ${ready.join(", ")}` : "Configure API Key / Worker URL below or in .env";
+  });
+
+  document.getElementById("btnAiConcept").addEventListener("click", async () => {
+    const prompt = document.getElementById("ai3dPrompt").value.trim();
+    const geminiKey = document.getElementById("ai3dGeminiKey").value.trim();
+    if (!prompt) return showToast("Enter a prompt first", "error");
+    statusEl.textContent = "Generating studio concept image via Gemini...";
+    try {
+      const res = await requestConceptImage(prompt, geminiKey);
+      set2dPreview(res.imageDataUrl, "AI_Concept");
+      statusEl.textContent = "Concept ready! Use 'Image to 3D' or local '3D Relief / Extrude Silhouette'.";
+      showToast("Concept sheet ready", "success");
+    } catch (err) {
+      statusEl.textContent = `Concept error: ${err.message}`;
+      showToast(err.message, "error");
+    }
+  });
+
+  const runAi3d = async (mode) => {
+    const provider = document.getElementById("ai3dProvider").value;
+    const prompt = document.getElementById("ai3dPrompt").value.trim();
+    const workerUrl = document.getElementById("ai3dWorkerUrl").value.trim();
+    const apiKey = document.getElementById("ai3dApiKey").value.trim();
+    if (mode === "text" && !prompt) return showToast("Enter a 3D asset prompt", "error");
+    if (mode === "image" && !source2dDataUrl) return showToast("Pick a 2D image or generate a Concept Sheet first", "error");
+
+    statusEl.textContent = `Submitting ${mode}-to-3D job (${provider})...`;
+    try {
+      const gltf = await requestAi3dModel({
+        provider,
+        mode,
+        prompt,
+        imageDataUrl: source2dDataUrl,
+        apiKey,
+        workerUrl,
+        onProgress: (pct) => { statusEl.textContent = `Generating 3D (${provider}): ${pct}%...`; },
+      });
+      const root = gltf.scene;
+      root.name = `AI_${provider}_${String(state.objectCounter++).padStart(3, "0")}`;
+      root.userData.isSceneObject = true;
+      root.userData.primitiveType = "ai3d";
+      root.traverse((c) => { if (c.isMesh) { c.castShadow = true; c.receiveShadow = true; initBaseGeometryData(c); } });
+      snapObjectToFloor(root);
+      registerSceneObject(root, { toastMsg: `AI 3D Loaded: ${root.name}` });
+      statusEl.textContent = `Loaded ${root.name} into viewport.`;
+    } catch (err) {
+      statusEl.textContent = `Error: ${err.message}`;
+      showToast(err.message, "error");
+    }
+  };
+
+  document.getElementById("btnAiTextTo3d").addEventListener("click", () => runAi3d("text"));
+  document.getElementById("btnAiImageTo3d").addEventListener("click", () => runAi3d("image"));
+}
+
+function resetToStarterHumanoidScene() {
+  state.sceneObjects.filter((o) => !o.userData.isPedestal).forEach((o) => {
+    scene.remove(o);
+    disposeObjectTree(o);
+  });
+  state.sceneObjects = state.sceneObjects.filter((o) => o.userData.isPedestal);
+  heroCharacterObject = null;
+  const starter = spawnPrefabObject("humanoid", true);
+  starter.position.set(0, 0, 0);
+  snapObjectToFloor(starter);
+  selectObject(starter);
+  switchInspectorTab("create");
+  showToast("New starter Humanoid Blockout scene", "info");
+}
+
+async function initStudioWorkspaceAssets() {
+  try {
+    const resp = await fetch("./api/assets");
+    if (resp.ok) {
+      const data = await resp.json();
+      const assets = Array.isArray(data?.assets) ? data.assets : [];
+
+      const texGrid = document.getElementById("textureGrid");
+      const texEmpty = document.getElementById("textureEmptyNote");
+      const textures = assets.filter((a) => a.kind === "texture");
+      texGrid.innerHTML = "";
+      texEmpty.classList.toggle("hidden", textures.length > 0);
+      textures.forEach((t) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "tex-card";
+        btn.dataset.tex = t.path;
+        btn.dataset.label = t.path;
+        const img = document.createElement("img");
+        img.src = `./${t.path}`;
+        img.alt = t.path;
+        img.loading = "lazy";
+        const sp = document.createElement("span");
+        sp.textContent = t.path.split("/").pop();
+        btn.appendChild(img);
+        btn.appendChild(sp);
+        texGrid.appendChild(btn);
+      });
+
+      const firstGlb = assets.find((a) => a.kind === "model" && /\.(glb|gltf)$/i.test(a.path));
+      if (firstGlb) {
+        loadHeroCharacter(firstGlb.path);
+        return;
+      }
+    }
+  } catch {
+    // Fallback cleanly to offline starter prefab
+  }
+  loadingOverlay.classList.add("hidden");
+  resetToStarterHumanoidScene();
+}
+
+initCreateStudio();
 resizeViewport();
 applyUiTheme(state.uiTheme, false);
 syncThemeModalInputs();
@@ -2525,5 +2880,5 @@ renderOutliner();
 renderBookmarkButtons();
 refreshEngineAudit();
 refreshCodeBridge();
-loadHeroCharacter(state.activeCharacterFile);
+initStudioWorkspaceAssets();
 animate();

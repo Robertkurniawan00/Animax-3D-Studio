@@ -29,9 +29,8 @@
           <div class="dropdown" id="menuFile">
             <button class="menu-trigger" type="button" data-i18n="menu.file">File</button>
             <div class="dropdown-menu">
-              <div class="menu-label" data-i18n="menu.source">Karakter &amp; Impor (Semua Format 3D)</div>
-              <button type="button" data-action="load-pbr" data-i18n="act.loadPbr">Muat Textured PBR (.glb)</button>
-              <button type="button" data-action="load-geo" data-i18n="act.loadGeo">Muat Geometry Only (.glb)</button>
+              <div class="menu-label" data-i18n="menu.source">Scene &amp; Impor (Semua Format 3D)</div>
+              <button type="button" data-action="new-scene" data-i18n="act.newScene">Scene Baru (Humanoid Blockout)</button>
               <button type="button" data-action="import-3d" data-i18n="act.import3d">Impor 3D (.glb/.fbx/.obj/.stl/.ply/.dae/.3mf)</button>
               <button type="button" data-action="load-hdri" data-i18n="act.loadHdri">Muat HDRI Environment (.hdr/.exr)</button>
               <button type="button" data-action="load-ref" data-i18n="act.loadRef">Muat Gambar Referensi 2D</button>
@@ -57,6 +56,12 @@
           <div class="dropdown" id="menuAdd">
             <button class="menu-trigger" type="button" data-i18n="menu.add">Add</button>
             <div class="dropdown-menu">
+              <div class="menu-label" data-i18n="menu.prefabs">Beginner Prefabs (1-Click)</div>
+              <button type="button" data-prefab="humanoid" data-i18n="prefab.humanoid">Humanoid Blockout</button>
+              <button type="button" data-prefab="sword" data-i18n="prefab.sword">Modular Sword</button>
+              <button type="button" data-prefab="tree" data-i18n="prefab.tree">Stylized Tree</button>
+              <button type="button" data-prefab="rock" data-i18n="prefab.rock">Stylized Rock</button>
+              <div class="menu-sep"></div>
               <div class="menu-label" data-i18n="menu.primitives">Primitif Mesh</div>
               <button type="button" data-add="cube">Cube</button>
               <button type="button" data-add="sphere">UV Sphere</button>
@@ -251,7 +256,7 @@
         <div id="loadingOverlay" class="loading-overlay">
           <img src="./assets/animax-logo.svg" alt="Animax 3D" class="loading-logo" />
           <div class="spinner"></div>
-          <p id="loadingText">Memuat model 3D (adventurer_character_3d.glb)...</p>
+          <p id="loadingText">Menyiapkan workspace Animax 3D Studio...</p>
         </div>
 
         <div class="viewport-hud-bottom">
@@ -283,6 +288,7 @@
         </div>
 
         <div class="tabs-bar">
+          <button type="button" class="tab-btn" data-tab="create" data-i18n="tab.create">Create</button>
           <button type="button" class="tab-btn active" data-tab="transform" data-i18n="tab.transform">Transform</button>
           <button type="button" class="tab-btn" data-tab="material" data-i18n="tab.material">Material</button>
           <button type="button" class="tab-btn" data-tab="modifiers" data-i18n="tab.stage">Stage</button>
@@ -291,6 +297,96 @@
         </div>
 
         <div class="tabs-body">
+          <!-- TAB 0: CREATE 3D (PREFABS, 2D-TO-3D, LATHE & AI 3D) -->
+          <div id="tab-create" class="tab-panel hidden">
+            <div class="stack">
+              <div class="card-mini">
+                <h3 data-i18n="sec.prefabs">Parametric Prefab Library</h3>
+                <div class="slider-group">
+                  <div class="row-between"><span data-i18n="crt.scale">Tinggi / Skala</span><code id="valPrefabScale">1.70m</code></div>
+                  <input type="range" id="prefabScale" min="0.5" max="2.5" step="0.05" value="1.7" />
+                </div>
+                <div class="slider-group">
+                  <div class="row-between"><span data-i18n="crt.detail">Proporsi / Detail</span><code id="valPrefabDetail">1.00</code></div>
+                  <input type="range" id="prefabDetail" min="0.7" max="1.6" step="0.05" value="1.0" />
+                </div>
+                <div class="preset-grid">
+                  <button type="button" class="btn-sub accent" data-prefab="humanoid" data-i18n="prefab.humanoid">Humanoid Blockout</button>
+                  <button type="button" class="btn-sub accent" data-prefab="sword" data-i18n="prefab.sword">Modular Sword</button>
+                  <button type="button" class="btn-sub" data-prefab="tree" data-i18n="prefab.tree">Stylized Tree</button>
+                  <button type="button" class="btn-sub" data-prefab="rock" data-i18n="prefab.rock">Stylized Rock</button>
+                </div>
+              </div>
+
+              <div class="card-mini">
+                <h3 data-i18n="sec.2dto3d">2D to 3D Lokal (Tanpa CUDA)</h3>
+                <p class="note-box" data-i18n="crt.2dNote">Ubah gambar PNG/JPG/SVG menjadi 3D Relief bertekstur atau Cutout Extrude secara offline.</p>
+                <button type="button" id="btnPick2dSource" class="btn-sub" data-i18n="btn.pick2d">Pilih Gambar PNG / JPG / SVG</button>
+                <img id="preview2dImg" class="preview-2d hidden" alt="2D Source Preview" />
+                <div class="slider-group">
+                  <div class="row-between"><span data-i18n="crt.depth">Kedalaman Extrude</span><code id="val2dDepth">0.16m</code></div>
+                  <input type="range" id="inp2dDepth" min="0.04" max="0.45" step="0.02" value="0.16" />
+                </div>
+                <div class="slider-group">
+                  <div class="row-between"><span data-i18n="crt.res">Resolusi Grid</span><code id="val2dRes">64</code></div>
+                  <input type="range" id="inp2dRes" min="32" max="120" step="8" value="64" />
+                </div>
+                <label class="check-row"><input type="checkbox" id="chk2dInvert" /><span data-i18n="crt.invert">Balik Relief (Invert Height)</span></label>
+                <div class="btn-row">
+                  <button type="button" id="btnGenRelief" class="btn-sub accent" data-i18n="btn.genRelief">3D Relief Mesh</button>
+                  <button type="button" id="btnGenCutout" class="btn-sub" data-i18n="btn.genCutout">Extrude Silhouette</button>
+                </div>
+              </div>
+
+              <div class="card-mini">
+                <h3 data-i18n="sec.lathe">2D Lathe / Revolve 360°</h3>
+                <div class="preset-grid three">
+                  <button type="button" class="chip active" data-lathe-preset="potion">Potion</button>
+                  <button type="button" class="chip" data-lathe-preset="vase">Vase</button>
+                  <button type="button" class="chip" data-lathe-preset="goblet">Goblet</button>
+                  <button type="button" class="chip" data-lathe-preset="pillar">Pillar</button>
+                  <button type="button" class="chip" data-lathe-preset="pawn">Pawn</button>
+                </div>
+                <canvas id="lathePadCanvas" class="lathe-pad" width="240" height="130" title="Draw half profile (center axis on left)"></canvas>
+                <div class="btn-row">
+                  <button type="button" id="btnGenLathe" class="btn-sub accent" data-i18n="btn.genLathe">Bangun 3D Lathe</button>
+                  <button type="button" id="btnClearLathe" class="btn-sub" data-i18n="btn.clearLathe">Reset Kurva</button>
+                </div>
+              </div>
+
+              <div class="card-mini">
+                <h3 data-i18n="sec.ai3d">AI Prompt / Image to 3D (.GLB)</h3>
+                <div id="ai3dEnvStatus" class="muted-label">Provider: Remote Worker / Meshy / Tripo</div>
+                <div class="field-group">
+                  <label data-i18n="crt.promptLbl">Prompt 3D Asset</label>
+                  <textarea id="ai3dPrompt" class="text-input" rows="2" placeholder="e.g. stylized glowing crystal sword, low poly game asset"></textarea>
+                </div>
+                <div class="field-group">
+                  <label data-i18n="crt.providerLbl">Backend Provider</label>
+                  <select id="ai3dProvider" class="select-full">
+                    <option value="worker">Self-Hosted GPU Worker (Hunyuan3D-2)</option>
+                    <option value="meshy">Meshy API v2</option>
+                    <option value="tripo">Tripo3D API v2</option>
+                  </select>
+                </div>
+                <details class="mini-details">
+                  <summary data-i18n="crt.keys">API Keys &amp; Worker URL (Session Only)</summary>
+                  <div class="stack" style="margin-top:6px;">
+                    <input type="text" id="ai3dWorkerUrl" class="text-input" placeholder="Worker URL (http://host:7860)" />
+                    <input type="password" id="ai3dApiKey" class="text-input" placeholder="Meshy / Tripo API Key" />
+                    <input type="password" id="ai3dGeminiKey" class="text-input" placeholder="Gemini API Key (Optional Concept Sheet)" />
+                  </div>
+                </details>
+                <button type="button" id="btnAiConcept" class="btn-sub" data-i18n="btn.aiConcept">1. Buat Concept Sheet (Gemini)</button>
+                <div class="btn-row">
+                  <button type="button" id="btnAiTextTo3d" class="btn-sub accent" data-i18n="btn.aiText3d">2. Text to 3D</button>
+                  <button type="button" id="btnAiImageTo3d" class="btn-sub accent" data-i18n="btn.aiImg3d">Image to 3D</button>
+                </div>
+                <div id="ai3dStatusText" class="note-box">Ready. Use Prefabs / 2D-to-3D offline, or connect a Worker / API key.</div>
+              </div>
+            </div>
+          </div>
+
           <!-- TAB 1: TRANSFORM & DIAGNOSTICS -->
           <div id="tab-transform" class="tab-panel">
             <div id="noSelectionTransform" class="empty-note hidden" data-i18n="empty.transform">
@@ -431,8 +527,8 @@
                   <select id="lodTargetRatio" class="select-full">
                     <option value="0.5">50% (High LOD)</option>
                     <option value="0.25">25% (Medium LOD)</option>
-                    <option value="0.10">10% (~133k tris)</option>
-                    <option value="0.05" selected>5% (~66k tris • Game-Ready)</option>
+                    <option value="0.10">10% (Low LOD)</option>
+                    <option value="0.05" selected>5% (Game-Ready LOD)</option>
                   </select>
                 </div>
                 <div class="btn-row">
@@ -572,25 +668,9 @@
               </div>
 
               <div class="card-mini">
-                <h3 data-i18n="sec.textures">Peta Tekstur PBR (4K / 2K)</h3>
-                <div class="texture-grid" id="textureGrid">
-                  <button type="button" class="tex-card" data-tex="textures/material_0_diffuse.png" data-label="Diffuse (4096×4096 sRGB)">
-                    <img src="./textures/material_0_diffuse.png" alt="Diffuse" loading="lazy" />
-                    <span>Diffuse 4K</span>
-                  </button>
-                  <button type="button" class="tex-card" data-tex="textures/material_0_normal.png" data-label="Normal (4096×4096 Linear)">
-                    <img src="./textures/material_0_normal.png" alt="Normal" loading="lazy" />
-                    <span>Normal 4K</span>
-                  </button>
-                  <button type="button" class="tex-card" data-tex="textures/material_0_roughness.png" data-label="Roughness (2048×2048 Linear)">
-                    <img src="./textures/material_0_roughness.png" alt="Roughness" loading="lazy" />
-                    <span>Rough 2K</span>
-                  </button>
-                  <button type="button" class="tex-card" data-tex="textures/material_0_metallic.png" data-label="Metallic (2048×2048 Linear)">
-                    <img src="./textures/material_0_metallic.png" alt="Metallic" loading="lazy" />
-                    <span>Metal 2K</span>
-                  </button>
-                </div>
+                <h3 data-i18n="sec.textures">Peta Tekstur Lokal (./textures)</h3>
+                <div class="texture-grid" id="textureGrid"></div>
+                <p id="textureEmptyNote" class="note-box" data-i18n="tex.empty">Belum ada file tekstur di folder ./textures/. Impor model .glb atau gunakan 2D-to-3D Relief.</p>
               </div>
             </div>
           </div>
@@ -693,6 +773,7 @@
   <input type="file" id="fileImport3d" accept=".glb,.gltf,.fbx,.obj,.stl,.ply,.dae,.3mf" class="hidden" />
   <input type="file" id="fileLoadJson" accept=".json" class="hidden" />
   <input type="file" id="fileLoadRef" accept="image/*" class="hidden" />
+  <input type="file" id="file2dTo3d" accept="image/*,.svg" class="hidden" />
   <input type="file" id="fileLoadHdri" accept=".hdr,.exr" class="hidden" />
 
   <div id="texModal" class="modal hidden" role="dialog" aria-modal="true">

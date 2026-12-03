@@ -65,12 +65,12 @@ animate();`;
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls, useGLTF, Environment } from '@react-three/drei';
 
-function AdventurerMage() {
+function AnimaxAsset() {
   const { scene } = useGLTF('/${file}');
   return <primitive object={scene} rotation={[0, Math.PI, 0]} />;
 }
 
-export default function AdventurerScene() {
+export default function AnimaxScene() {
   return (
     <Canvas
       shadows
@@ -82,7 +82,7 @@ export default function AdventurerScene() {
       <directionalLight position={[2.4, 3.6, 2.8]} intensity={${sunStr}} castShadow />
       <Environment preset="studio" />
       <Suspense fallback={null}>
-        <AdventurerMage />
+        <AnimaxAsset />
       </Suspense>
       <OrbitControls target={[${tx}, ${ty}, ${tz}]} />
     </Canvas>
@@ -155,7 +155,7 @@ public:
     AAnimaxAssetActor()
     {
         PrimaryActorTick.bCanEverTick = true;
-        CharacterMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("AdventurerMage"));
+        CharacterMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("AnimaxAsset"));
         RootComponent = CharacterMesh;
         CharacterMesh->SetRelativeRotation(FRotator(0.f, 180.f, 0.f));
     }
@@ -174,12 +174,12 @@ public:
 @export var auto_rotate: bool = ${turntable ? "true" : "false"}
 
 func _ready() -> void:
-\tif has_node("AdventurerMage"):
-\t\t$AdventurerMage.rotation.y = PI
+\tif has_node("AnimaxAsset"):
+\t\t$AnimaxAsset.rotation.y = PI
 
 func _process(delta: float) -> void:
-\tif auto_rotate and has_node("AdventurerMage"):
-\t\t$AdventurerMage.rotate_y(turntable_speed * delta)`;
+\tif auto_rotate and has_node("AnimaxAsset"):
+\t\t$AnimaxAsset.rotate_y(turntable_speed * delta)`;
 
     case "blender-py":
       return `import bpy, math

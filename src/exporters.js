@@ -192,7 +192,7 @@ export async function renderFourInOneModelSheet(ctx, applyCamPreset, setShading,
 
   return new Promise((resolve) => {
     outCanvas.toBlob((blob) => {
-      if (blob) downloadBlob(blob, `adventurer_mage_model_sheet_1920x1080.png`);
+      if (blob) downloadBlob(blob, `animax_model_sheet_1920x1080.png`);
       resolve();
     }, "image/png");
   });

@@ -967,4 +967,263 @@ public static class GeometryOps
             watertight,
             !checkEdges);
     }
+
+    private static MeshPart OffsetScalePart(MeshPart part, Vec3 offset, Vec3? scale = null, float rotZ = 0f)
+    {
+        Vec3 sc = scale ?? new Vec3(1f, 1f, 1f);
+        float c = MathF.Cos(rotZ), s = MathF.Sin(rotZ);
+        float[] pos = part.Positions;
+        float[] norm = part.Normals;
+        for (int i = 0; i < part.VertexCount; i++)
+        {
+            int o = i * 3;
+            float x = pos[o] * sc.X;
+            float y = pos[o + 1] * sc.Y;
+            float z = pos[o + 2] * sc.Z;
+            if (MathF.Abs(rotZ) > 1e-5f)
+            {
+                (x, y) = (x * c - y * s, x * s + y * c);
+                float nx = norm[o], ny = norm[o + 1];
+                norm[o] = nx * c - ny * s;
+                norm[o + 1] = nx * s + ny * c;
+            }
+            pos[o] = x + offset.X;
+            pos[o + 1] = y + offset.Y;
+            pos[o + 2] = z + offset.Z;
+        }
+        part.RecomputeBounds();
+        return part;
+    }
+
+    public static MeshPart CreateLathePart(IReadOnlyList<(float r, float y)> profile, int radialSegs, Vec3 color)
+    {
+        var pos = new List<float>();
+        var norm = new List<float>();
+        var uv = new List<float>();
+        var idx = new List<uint>();
+
+        int rows = profile.Count;
+        for (int yIdx = 0; yIdx < rows; yIdx++)
+        {
+            float v = rows > 1 ? (float)yIdx / (rows - 1) : 0f;
+            var (r, py) = profile[yIdx];
+            for (int i = 0; i <= radialSegs; i++)
+            {
+                float u = (float)i / radialSegs;
+                float a = u * MathF.PI * 2f;
+                float ca = MathF.Cos(a), sa = MathF.Sin(a);
+                pos.Add(r * ca); pos.Add(py); pos.Add(r * sa);
+                norm.Add(ca); norm.Add(0f); norm.Add(sa);
+                uv.Add(u); uv.Add(v);
+            }
+        }
+        int stride = radialSegs + 1;
+        for (int yIdx = 0; yIdx < rows - 1; yIdx++)
+        {
+            for (int i = 0; i < radialSegs; i++)
+            {
+                uint a = (uint)(yIdx * stride + i);
+                uint b = a + (uint)stride;
+                idx.Add(a); idx.Add(a + 1); idx.Add(b);
+                idx.Add(b); idx.Add(a + 1); idx.Add(b + 1);
+            }
+        }
+        var part = new MeshPart
+        {
+            Positions = pos.ToArray(),
+            Normals = norm.ToArray(),
+            Uvs = uv.ToArray(),
+            Indices = idx.ToArray(),
+            Material = new PbrMaterialData { BaseColor = color, Roughness = 0.36f, Metallic = 0.14f, DoubleSided = true }
+        };
+        RecomputeNormalsAndBounds(part);
+        part.Material.SnapshotOriginals();
+        return part;
+    }
+
+    public static SceneNode CreatePrefabNode(string type, string name, float heightScale = 1.7f)
+    {
+        var node = new SceneNode { Name = name, PrimitiveType = type };
+        float s = Math.Clamp(heightScale, 0.5f, 2.5f) / 1.7f;
+
+        if (type == "humanoid")
+        {
+            var skin = new Vec3(0.89f, 0.71f, 0.60f);
+            var tunic = new Vec3(0.25f, 0.43f, 0.65f);
+            var pants = new Vec3(0.17f, 0.20f, 0.27f);
+            var boots = new Vec3(0.12f, 0.14f, 0.17f);
+
+            node.Parts.Add(OffsetScalePart(CreateSpherePart(0.115f * s, 18, 12, skin), new Vec3(0f, 1.56f * s, 0f)));
+            node.Parts.Add(OffsetScalePart(CreateCylinderPart(0.048f * s, 0.055f * s, 0.08f * s, 12, skin), new Vec3(0f, 1.41f * s, 0f)));
+            node.Parts.Add(OffsetScalePart(CreateCylinderPart(0.175f * s, 0.135f * s, 0.44f * s, 14, tunic), new Vec3(0f, 1.15f * s, 0f)));
+            node.Parts.Add(OffsetScalePart(CreateCylinderPart(0.135f * s, 0.125f * s, 0.16f * s, 14, pants), new Vec3(0f, 0.85f * s, 0f)));
+
+            foreach (float sx in new[] { 1f, -1f })
+            {
+                float armX = 0.245f * sx * s;
+                node.Parts.Add(OffsetScalePart(CreateSpherePart(0.058f * s, 12, 8, tunic), new Vec3(armX, 1.32f * s, 0f)));
+                node.Parts.Add(OffsetScalePart(CreateCylinderPart(0.048f * s, 0.042f * s, 0.27f * s, 10, tunic), new Vec3(armX + 0.025f * sx * s, 1.17f * s, 0f), null, -0.1f * sx));
+                node.Parts.Add(OffsetScalePart(CreateCylinderPart(0.040f * s, 0.032f * s, 0.25f * s, 10, skin), new Vec3(armX + 0.05f * sx * s, 0.91f * s, 0.02f * s), null, -0.06f * sx));
+                node.Parts.Add(OffsetScalePart(CreateBoxPart(0.055f * s, 0.09f * s, 0.04f * s, 1, skin), new Vec3(armX + 0.06f * sx * s, 0.75f * s, 0.03f * s)));
+
+                float legX = 0.095f * sx * s;
+                node.Parts.Add(OffsetScalePart(CreateCylinderPart(0.068f * s, 0.054f * s, 0.39f * s, 12, pants), new Vec3(legX, 0.59f * s, 0f)));
+                node.Parts.Add(OffsetScalePart(CreateCylinderPart(0.052f * s, 0.038f * s, 0.37f * s, 12, pants), new Vec3(legX, 0.23f * s, 0f)));
+                node.Parts.Add(OffsetScalePart(CreateBoxPart(0.085f * s, 0.07f * s, 0.19f * s, 1, boots), new Vec3(legX, 0.035f * s, 0.045f * s)));
+            }
+        }
+        else if (type == "sword")
+        {
+            var steel = new Vec3(0.80f, 0.84f, 0.88f);
+            var gold = new Vec3(0.83f, 0.61f, 0.21f);
+            var gripCol = new Vec3(0.29f, 0.18f, 0.12f);
+
+            node.Parts.Add(OffsetScalePart(CreateSpherePart(0.042f, 10, 8, gold), new Vec3(0f, 0.042f, 0f)));
+            node.Parts.Add(OffsetScalePart(CreateCylinderPart(0.023f, 0.020f, 0.24f, 12, gripCol), new Vec3(0f, 0.18f, 0f)));
+            node.Parts.Add(OffsetScalePart(CreateBoxPart(0.30f, 0.036f, 0.062f, 1, gold), new Vec3(0f, 0.30f, 0f)));
+            node.Parts.Add(OffsetScalePart(CreateBoxPart(0.082f, 0.72f * s, 0.022f, 2, steel), new Vec3(0f, 0.31f + 0.36f * s, 0f)));
+            node.Parts.Add(OffsetScalePart(CreateCylinderPart(0f, 0.045f, 0.18f * s, 4, steel), new Vec3(0f, 0.31f + 0.72f * s + 0.09f * s, 0f), new Vec3(1f, 1f, 0.35f)));
+            foreach (var p in node.Parts.Skip(3)) { p.Material.Metallic = 0.84f; p.Material.Roughness = 0.25f; p.Material.SnapshotOriginals(); }
+        }
+        else if (type == "tree")
+        {
+            float trunkH = 1.05f * s;
+            node.Parts.Add(OffsetScalePart(CreateCylinderPart(0.06f * s, 0.13f * s, trunkH, 9, new Vec3(0.42f, 0.28f, 0.18f)), new Vec3(0f, trunkH * 0.5f, 0f)));
+            var leaves = new[] { new Vec3(0.24f, 0.55f, 0.25f), new Vec3(0.30f, 0.65f, 0.30f), new Vec3(0.18f, 0.46f, 0.21f) };
+            for (int i = 0; i < 4; i++)
+            {
+                float angle = i * 2.39996f;
+                float spread = i == 0 ? 0f : 0.26f * s;
+                float r = (0.46f - i * 0.045f) * s;
+                node.Parts.Add(OffsetScalePart(CreateIcosahedronPart(r, leaves[i % leaves.Length]), new Vec3(MathF.Cos(angle) * spread, trunkH * (0.85f + i * 0.15f), MathF.Sin(angle) * spread)));
+            }
+        }
+        else if (type == "rock")
+        {
+            float baseRadius = 0.42f * s;
+            var rock = CreateIcosahedronPart(baseRadius, new Vec3(0.49f, 0.52f, 0.57f));
+            node.Parts.Add(rock);
+            SubdivideNode(node);
+            rock = node.Parts[0];
+            for (int i = 0; i < rock.VertexCount; i++)
+            {
+                int o = i * 3;
+                float x = rock.Positions[o], y = rock.Positions[o + 1], z = rock.Positions[o + 2];
+                float len = MathF.Sqrt(x * x + y * y + z * z);
+                if (len < 1e-5f) continue;
+                float nx = x / len, ny = y / len, nz = z / len;
+                float ridge = MathF.Sin(nx * 3.1f + 3f) * MathF.Cos(ny * 2.7f - 1.5f) * 0.55f + MathF.Sin(nz * 4.3f + nx * 2.2f) * 0.45f;
+                float f = baseRadius * MathF.Max(0.45f, 1f + ridge * 0.26f);
+                rock.Positions[o] = nx * f;
+                rock.Positions[o + 1] = ny * f * (ny < -0.25f ? 0.72f : 1f);
+                rock.Positions[o + 2] = nz * f;
+            }
+            RecomputeNormalsAndBounds(rock);
+            OffsetScalePart(rock, new Vec3(0f, -rock.LocalBoundsMin.Y, 0f));
+        }
+        else // "potion"
+        {
+            var profile = new (float r, float y)[]
+            {
+                (0f, 0f), (0.24f, 0f), (0.31f, 0.14f), (0.32f, 0.30f),
+                (0.18f, 0.50f), (0.10f, 0.64f), (0.10f, 0.82f), (0.14f, 0.88f), (0f, 0.90f)
+            };
+            node.Parts.Add(CreateLathePart(profile, 28, new Vec3(0.24f, 0.72f, 0.94f)));
+        }
+
+        InitModifierBaseData(node);
+        return node;
+    }
+
+    public static SceneNode CreateImageReliefNode(byte[] rgba, int width, int height, string name, float depth = 0.16f, int maxGrid = 64)
+    {
+        float aspect = width > 0 && height > 0 ? (float)width / height : 1f;
+        int cols = aspect >= 1f ? maxGrid : Math.Max(16, (int)MathF.Round(maxGrid * aspect));
+        int rows = aspect >= 1f ? Math.Max(16, (int)MathF.Round(maxGrid / aspect)) : maxGrid;
+
+        float widthM = aspect >= 1f ? 1.1f : 1.1f * aspect;
+        float heightM = aspect >= 1f ? 1.1f / aspect : 1.1f;
+        const float baseThick = 0.03f;
+
+        var pos = new List<float>(cols * rows * 6);
+        var uv = new List<float>(cols * rows * 4);
+        var idx = new List<uint>(cols * rows * 12);
+
+        float HeightAt(int gx, int gz)
+        {
+            int sx = Math.Clamp((int)((gx / (float)(cols - 1)) * (width - 1)), 0, width - 1);
+            int sy = Math.Clamp((int)((gz / (float)(rows - 1)) * (height - 1)), 0, height - 1);
+            int p = (sy * width + sx) * 4;
+            float a = rgba[p + 3] / 255f;
+            float lum = (0.299f * rgba[p] + 0.587f * rgba[p + 1] + 0.114f * rgba[p + 2]) / 255f;
+            return baseThick + lum * a * depth;
+        }
+
+        for (int pass = 0; pass < 2; pass++)
+        {
+            for (int iz = 0; iz < rows; iz++)
+            {
+                float v = 1f - (float)iz / (rows - 1);
+                float z = ((float)iz / (rows - 1) - 0.5f) * heightM;
+                for (int ix = 0; ix < cols; ix++)
+                {
+                    float u = (float)ix / (cols - 1);
+                    float x = (u - 0.5f) * widthM;
+                    pos.Add(x); pos.Add(pass == 0 ? HeightAt(ix, iz) : 0f); pos.Add(z);
+                    uv.Add(u); uv.Add(v);
+                }
+            }
+        }
+
+        int topN = cols * rows;
+        for (int iz = 0; iz < rows - 1; iz++)
+        {
+            for (int ix = 0; ix < cols - 1; ix++)
+            {
+                uint a = (uint)(iz * cols + ix), b = a + 1, c = a + (uint)cols, d = c + 1;
+                idx.Add(a); idx.Add(c); idx.Add(b);
+                idx.Add(b); idx.Add(c); idx.Add(d);
+
+                uint ba = (uint)topN + a, bb = (uint)topN + b, bc = (uint)topN + c, bd = (uint)topN + d;
+                idx.Add(ba); idx.Add(bb); idx.Add(bc);
+                idx.Add(bb); idx.Add(bd); idx.Add(bc);
+            }
+        }
+        for (int ix = 0; ix < cols - 1; ix++)
+        {
+            uint t0 = (uint)ix, t1 = t0 + 1, b0 = (uint)topN + t0, b1 = (uint)topN + t1;
+            idx.Add(t0); idx.Add(t1); idx.Add(b0); idx.Add(t1); idx.Add(b1); idx.Add(b0);
+            uint tr0 = (uint)((rows - 1) * cols + ix), tr1 = tr0 + 1, br0 = (uint)topN + tr0, br1 = (uint)topN + tr1;
+            idx.Add(tr0); idx.Add(br0); idx.Add(tr1); idx.Add(tr1); idx.Add(br0); idx.Add(br1);
+        }
+        for (int iz = 0; iz < rows - 1; iz++)
+        {
+            uint tl0 = (uint)(iz * cols), tl1 = (uint)((iz + 1) * cols), bl0 = (uint)topN + tl0, bl1 = (uint)topN + tl1;
+            idx.Add(tl0); idx.Add(bl0); idx.Add(tl1); idx.Add(tl1); idx.Add(bl0); idx.Add(bl1);
+            uint tr0 = (uint)(iz * cols + (cols - 1)), tr1 = (uint)((iz + 1) * cols + (cols - 1)), br0 = (uint)topN + tr0, br1 = (uint)topN + tr1;
+            idx.Add(tr0); idx.Add(tr1); idx.Add(br0); idx.Add(tr1); idx.Add(br1); idx.Add(br0);
+        }
+
+        var part = new MeshPart
+        {
+            Positions = pos.ToArray(),
+            Normals = new float[pos.Count],
+            Uvs = uv.ToArray(),
+            Indices = idx.ToArray(),
+            Material = new PbrMaterialData
+            {
+                Name = "ImageReliefMat",
+                BaseColor = new Vec3(1f, 1f, 1f),
+                Roughness = 0.55f,
+                Metallic = 0.05f,
+                DiffuseTexture = new RawImageData { Width = width, Height = height, Rgba = rgba }
+            }
+        };
+        RecomputeNormalsAndBounds(part);
+        part.Material.SnapshotOriginals();
+        var node = new SceneNode { Name = name, PrimitiveType = "relief" };
+        node.Parts.Add(part);
+        InitModifierBaseData(node);
+        return node;
+    }
 }

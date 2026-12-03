@@ -83,7 +83,7 @@ public static class CodeBridgeService
 
     public static string GenerateCode(string engineKey, SceneNode? node, string activeFile)
     {
-        string objName = node?.Name ?? PathSafe("Adventurer_Mage");
+        string objName = node?.Name ?? PathSafe("Animax_Asset");
         Vec3 pos = node?.Position ?? Vec3.Zero;
         Vec3 rot = node?.RotationDeg ?? Vec3.Zero;
         Vec3 scl = node?.Scale ?? Vec3.One;
