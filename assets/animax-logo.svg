@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="animaxBg" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2b2d35" />
+      <stop offset="100%" stop-color="#17181d" />
+    </linearGradient>
+    <linearGradient id="animaxOrange" x1="16" y1="12" x2="48" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ff9b2e" />
+      <stop offset="100%" stop-color="#d96804" />
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#animaxBg)" stroke="#3f424d" stroke-width="2" />
+  <!-- Isometric 3D Hex Cube Frame -->
+  <path d="M32 10L51 21V43L32 54L13 43V21L32 10Z" stroke="#4b5060" stroke-width="1.8" stroke-linejoin="round" />
+  <!-- Stylized 'A' 3D Prism -->
+  <path d="M32 14L46 45H39.5L32 27.5L24.5 45H18L32 14Z" fill="url(#animaxOrange)" />
+  <!-- Crossbar + 3D Depth Facet -->
+  <path d="M24 38.5H40L37.5 43.5H26.5L24 38.5Z" fill="#ffffff" />
+  <circle cx="32" cy="14" r="2.2" fill="#ffffff" />
+</svg>

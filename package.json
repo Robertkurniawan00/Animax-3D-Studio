@@ -1,0 +1,27 @@
+{
+  "name": "animax-3d-studio",
+  "version": "1.0.0",
+  "description": "3D Modeling, Mesh Editing, Topology Diagnostics, and Multi-Engine Studio (Web + Native Windows OpenGL).",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "audit": "node scripts/audit.mjs",
+    "native:publish": "dotnet publish AnimaxStudio.Native/AnimaxStudio.Native.csproj -c Release -r win-x64 --self-contained true -o AnimaxStudio.Native/publish --nologo",
+    "native:test": "AnimaxStudio.Native\\publish\\AnimaxStudio.exe --self-test && AnimaxStudio.Native\\publish\\AnimaxStudio.exe --gpu-smoke"
+  },
+  "keywords": [
+    "threejs",
+    "opengl",
+    "wpf",
+    "3d-modeling",
+    "mesh-editor",
+    "glb",
+    "blender"
+  ],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "three": "^0.183.2"
+  }
+}

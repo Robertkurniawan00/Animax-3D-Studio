@@ -1,0 +1,90 @@
+<Window x:Class="AnimaxStudio.Native.ThemeDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="UI Theme &amp; Colors" Width="380" Height="440"
+        WindowStartupLocation="CenterOwner" ResizeMode="NoResize"
+        Background="{DynamicResource PanelBrush}" Foreground="{DynamicResource TextBrush}">
+  <Border Padding="16" BorderBrush="{DynamicResource BorderBrushTheme}" BorderThickness="1">
+    <StackPanel>
+      <TextBlock x:Name="LblTitle" Text="Tema &amp; Warna UI Studio" FontSize="15" FontWeight="Bold"
+                 Foreground="{DynamicResource TextStrongBrush}" Margin="0,0,0,12" />
+
+      <TextBlock x:Name="LblPresets" Text="Preset Tema" FontSize="11" Foreground="{DynamicResource MutedBrush}" Margin="0,0,0,6" />
+      <UniformGrid Columns="2" Rows="3" Margin="0,0,0,12">
+        <Button Tag="blender" Content="Blender Dark" Click="Preset_Click" Margin="2" Padding="6,5"
+                Background="{DynamicResource SurfaceBrush}" Foreground="{DynamicResource TextBrush}" BorderBrush="{DynamicResource BorderBrushTheme}" />
+        <Button Tag="marmoset" Content="Marmoset Slate" Click="Preset_Click" Margin="2" Padding="6,5"
+                Background="{DynamicResource SurfaceBrush}" Foreground="{DynamicResource TextBrush}" BorderBrush="{DynamicResource BorderBrushTheme}" />
+        <Button Tag="unreal" Content="Unreal Graphite" Click="Preset_Click" Margin="2" Padding="6,5"
+                Background="{DynamicResource SurfaceBrush}" Foreground="{DynamicResource TextBrush}" BorderBrush="{DynamicResource BorderBrushTheme}" />
+        <Button Tag="emerald" Content="Emerald Studio" Click="Preset_Click" Margin="2" Padding="6,5"
+                Background="{DynamicResource SurfaceBrush}" Foreground="{DynamicResource TextBrush}" BorderBrush="{DynamicResource BorderBrushTheme}" />
+        <Button Tag="crimson" Content="Crimson Pro" Click="Preset_Click" Margin="2" Padding="6,5"
+                Background="{DynamicResource SurfaceBrush}" Foreground="{DynamicResource TextBrush}" BorderBrush="{DynamicResource BorderBrushTheme}" />
+        <Button Tag="light" Content="Studio Light" Click="Preset_Click" Margin="2" Padding="6,5"
+                Background="{DynamicResource SurfaceBrush}" Foreground="{DynamicResource TextBrush}" BorderBrush="{DynamicResource BorderBrushTheme}" />
+      </UniformGrid>
+
+      <TextBlock Text="Quick Accent Swatches" FontSize="11" Foreground="{DynamicResource MutedBrush}" Margin="0,0,0,5" />
+      <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+        <Button Tag="#E87D0D" Background="#E87D0D" Width="26" Height="22" Margin="0,0,5,0" Click="QuickAccent_Click" BorderThickness="1" />
+        <Button Tag="#3B82F6" Background="#3B82F6" Width="26" Height="22" Margin="0,0,5,0" Click="QuickAccent_Click" BorderThickness="1" />
+        <Button Tag="#0EA5E9" Background="#0EA5E9" Width="26" Height="22" Margin="0,0,5,0" Click="QuickAccent_Click" BorderThickness="1" />
+        <Button Tag="#10B981" Background="#10B981" Width="26" Height="22" Margin="0,0,5,0" Click="QuickAccent_Click" BorderThickness="1" />
+        <Button Tag="#F43F5E" Background="#F43F5E" Width="26" Height="22" Margin="0,0,5,0" Click="QuickAccent_Click" BorderThickness="1" />
+        <Button Tag="#A855F7" Background="#A855F7" Width="26" Height="22" Margin="0,0,5,0" Click="QuickAccent_Click" BorderThickness="1" />
+        <Button Tag="#F59E0B" Background="#F59E0B" Width="26" Height="22" Click="QuickAccent_Click" BorderThickness="1" />
+      </StackPanel>
+
+      <Grid Margin="0,0,0,8">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="105" />
+        </Grid.ColumnDefinitions>
+        <TextBlock x:Name="LblAccent" Text="Warna Aksen (Hex)" VerticalAlignment="Center" />
+        <TextBox x:Name="TxtAccent" Grid.Column="1" Padding="5,3" TextChanged="HexChanged"
+                 Background="{DynamicResource BgBrush}" Foreground="{DynamicResource TextStrongBrush}" BorderBrush="{DynamicResource BorderBrushTheme}" />
+      </Grid>
+
+      <Grid Margin="0,0,0,8">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="105" />
+        </Grid.ColumnDefinitions>
+        <TextBlock x:Name="LblPanel" Text="Warna Panel (Hex)" VerticalAlignment="Center" />
+        <TextBox x:Name="TxtPanel" Grid.Column="1" Padding="5,3" TextChanged="HexChanged"
+                 Background="{DynamicResource BgBrush}" Foreground="{DynamicResource TextStrongBrush}" BorderBrush="{DynamicResource BorderBrushTheme}" />
+      </Grid>
+
+      <Grid Margin="0,0,0,8">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="105" />
+        </Grid.ColumnDefinitions>
+        <TextBlock x:Name="LblBg" Text="Warna Latar UI (Hex)" VerticalAlignment="Center" />
+        <TextBox x:Name="TxtBg" Grid.Column="1" Padding="5,3" TextChanged="HexChanged"
+                 Background="{DynamicResource BgBrush}" Foreground="{DynamicResource TextStrongBrush}" BorderBrush="{DynamicResource BorderBrushTheme}" />
+      </Grid>
+
+      <Grid Margin="0,0,0,16">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="105" />
+        </Grid.ColumnDefinitions>
+        <TextBlock x:Name="LblDensity" Text="Ukuran Font UI" VerticalAlignment="Center" />
+        <ComboBox x:Name="CmbFont" Grid.Column="1" SelectionChanged="FontChanged">
+          <ComboBoxItem Tag="11" Content="Compact (11px)" />
+          <ComboBoxItem Tag="12" Content="Standard (12px)" />
+          <ComboBoxItem Tag="13.5" Content="Large (13.5px)" />
+        </ComboBox>
+      </Grid>
+
+      <UniformGrid Columns="2">
+        <Button x:Name="BtnReset" Content="Reset Default" Click="Reset_Click" Margin="0,0,4,0" Padding="8,6"
+                Background="{DynamicResource SurfaceBrush}" Foreground="{DynamicResource TextBrush}" BorderBrush="{DynamicResource BorderBrushTheme}" />
+        <Button x:Name="BtnClose" Content="Tutup" Click="Close_Click" Margin="4,0,0,0" Padding="8,6"
+                Background="{DynamicResource AccentBrush}" Foreground="White" FontWeight="SemiBold" BorderThickness="0" />
+      </UniformGrid>
+    </StackPanel>
+  </Border>
+</Window>

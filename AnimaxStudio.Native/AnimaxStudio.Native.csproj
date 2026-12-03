@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <PlatformTarget>x64</PlatformTarget>
+    <AssemblyName>AnimaxStudio</AssemblyName>
+    <RootNamespace>AnimaxStudio.Native</RootNamespace>
+    <Version>1.0.0</Version>
+    <Product>Animax 3D Studio</Product>
+    <Description>Native Windows 3D Modeling, Mesh Editing &amp; Multi-Engine Studio</Description>
+    <ApplicationIcon>Assets\animax.ico</ApplicationIcon>
+  </PropertyGroup>
+
+</Project>

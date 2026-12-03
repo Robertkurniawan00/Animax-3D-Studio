@@ -1,0 +1,2529 @@
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { TransformControls } from "three/addons/controls/TransformControls.js";
+import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
+import { EXRLoader } from "three/addons/loaders/EXRLoader.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+
+import { translate, applyDomTranslations } from "./i18n.js";
+import { createAxisGizmo } from "./axisGizmo.js";
+import { getMatCapMaterial } from "./matcaps.js";
+import { ENGINE_META, generateEngineCode } from "./codeBridge.js";
+import { loadGlbUrl, import3DFileFromDisk, SUPPORTED_IMPORT_ACCEPT } from "./importers.js";
+import { evaluateEngineCompatibility } from "./engineAudit.js";
+import { THEME_PRESETS, loadSavedThemeConfig, applyUiTheme } from "./theme.js";
+import { renderSceneOutliner } from "./outliner.js";
+import {
+  MAX_EDIT_VERTICES,
+  MAX_MOD_VERTICES,
+  initBaseGeometryData,
+  resolveSingleEditableMesh,
+  buildVertexHandleOverlay,
+  moveClusteredVertex,
+  applyProceduralModifiers,
+  decimateObjectLod,
+  restoreObjectLod,
+  computeObjectTopologyMetrics,
+  subdivideMeshGeometry,
+  laplacianSmoothMesh,
+  mirrorMeshX,
+  flipMeshNormals,
+  centerMeshPivot,
+  normalizeObjectHeight,
+} from "./meshTools.js";
+import {
+  downloadBlob,
+  exportAsGLTF,
+  exportAsOBJ,
+  exportAsSTL,
+  exportAsPLY,
+  exportAsUSDZ,
+  captureCanvasPng,
+  renderFourInOneModelSheet,
+} from "./exporters.js";
+
+const canvas = document.getElementById("studioCanvas");
+const axisCanvas = document.getElementById("axisGizmoCanvas");
+const viewportWrap = document.getElementById("viewportWrap");
+const loadingOverlay = document.getElementById("loadingOverlay");
+const loadingText = document.getElementById("loadingText");
+const hudActiveMode = document.getElementById("hudActiveMode");
+
+const hudFps = document.getElementById("hudFps");
+const hudCalls = document.getElementById("hudCalls");
+const hudVerts = document.getElementById("hudVerts");
+const hudTris = document.getElementById("hudTris");
+const hudBounds = document.getElementById("hudBounds");
+const hudEcoBadge = document.getElementById("hudEcoBadge");
+
+const statSelectedName = document.getElementById("statSelectedName");
+const statTriangles = document.getElementById("statTriangles");
+const statVertices = document.getElementById("statVertices");
+const statDims = document.getElementById("statDims");
+const statAttrs = document.getElementById("statAttrs");
+const statGround = document.getElementById("statGround");
+const statAreaVol = document.getElementById("statAreaVol");
+const statTopology = document.getElementById("statTopology");
+const statRig = document.getElementById("statRig");
+
+const outlinerList = document.getElementById("outlinerList");
+const outlinerCount = document.getElementById("outlinerCount");
+const statusMode = document.getElementById("statusMode");
+const statusSelected = document.getElementById("statusSelected");
+const refOverlayImg = document.getElementById("refOverlayImg");
+
+const state = {
+  lang: "id",
+  mode: "object",
+  shading: "pbr",
+  matcapPreset: "redclay",
+  cameraPreset: "hero",
+  lighting: "studio",
+  ecoMode: false,
+  snapEnabled: false,
+  wireOverlay: false,
+  turntable: false,
+  turntableSpeed: 0.6,
+  showBounds: false,
+  showRuler: false,
+  quadView: false,
+  selectedObject: null,
+  sceneObjects: [],
+  objectCounter: 1,
+  cachedVertCount: 0,
+  cachedTriCount: 0,
+  undoStack: [],
+  redoStack: [],
+  bookmarks: [null, null, null, null],
+  vertexHandlesGroup: null,
+  vertexHandleGeo: null,
+  vertexHandles: [],
+  selectedVertexHandle: null,
+  editTargetMesh: null,
+  softEditRadius: 0,
+  activeCharacterFile: "adventurer_character_3d.glb",
+  refObjectUrl: null,
+  customEnvMap: null,
+  animMixer: null,
+  animClips: [],
+  animAction: null,
+  animPlaying: false,
+  uiTheme: loadSavedThemeConfig(),
+};
+
+// ==================== RENDERER & SCENE ====================
+const renderer = new THREE.WebGLRenderer({
+  canvas,
+  antialias: true,
+  preserveDrawingBuffer: true,
+  powerPreference: "high-performance",
+});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x1d2026);
+
+const pmrem = new THREE.PMREMGenerator(renderer);
+const defaultEnvTexture = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environment = defaultEnvTexture;
+scene.environmentIntensity = 0.55;
+
+const camera = new THREE.PerspectiveCamera(36, 1, 0.05, 120);
+camera.position.set(1.25, 1.32, 2.75);
+
+const orthoFront = new THREE.OrthographicCamera(-1.5, 1.5, 1.5, -1.5, 0.1, 100);
+const orthoRight = new THREE.OrthographicCamera(-1.5, 1.5, 1.5, -1.5, 0.1, 100);
+const orthoTop = new THREE.OrthographicCamera(-1.5, 1.5, 1.5, -1.5, 0.1, 100);
+
+const orbit = new OrbitControls(camera, canvas);
+orbit.enableDamping = true;
+orbit.dampingFactor = 0.07;
+orbit.target.set(0, 0.96, 0);
+orbit.minDistance = 0.45;
+orbit.maxDistance = 16.0;
+
+const cameraTween = {
+  active: false,
+  elapsed: 0,
+  duration: 0.42,
+  startPos: new THREE.Vector3(),
+  endPos: new THREE.Vector3(),
+  startTarget: new THREE.Vector3(),
+  endTarget: new THREE.Vector3(),
+};
+
+function startCameraTween(targetPos, targetLookAt, duration = 0.42) {
+  cameraTween.startPos.copy(camera.position);
+  cameraTween.endPos.copy(targetPos);
+  cameraTween.startTarget.copy(orbit.target);
+  cameraTween.endTarget.copy(targetLookAt);
+  cameraTween.elapsed = 0;
+  cameraTween.duration = duration;
+  cameraTween.active = true;
+}
+
+orbit.addEventListener("start", () => { cameraTween.active = false; });
+
+const transformControls = new TransformControls(camera, canvas);
+transformControls.setSize(0.75);
+const transformHelper = transformControls.getHelper();
+scene.add(transformHelper);
+
+let transformBeforeDrag = null;
+let lastGizmoDragEnd = 0;
+
+transformControls.addEventListener("dragging-changed", (event) => {
+  orbit.enabled = !event.value;
+  if (event.value) {
+    if (state.mode === "object" && state.selectedObject) {
+      transformBeforeDrag = captureTransform(state.selectedObject);
+    }
+  } else {
+    lastGizmoDragEnd = performance.now();
+    if (state.mode === "object" && state.selectedObject && transformBeforeDrag) {
+      pushUndo({
+        type: "transform",
+        object: state.selectedObject,
+        before: transformBeforeDrag,
+        after: captureTransform(state.selectedObject),
+      });
+      transformBeforeDrag = null;
+      refreshEngineAndCodeIfVisible();
+    }
+  }
+});
+
+transformControls.addEventListener("objectChange", () => {
+  if (state.mode === "object" && state.selectedObject) {
+    refreshSelectionHelpers();
+    syncTransformInputs();
+  } else if (state.mode === "edit" && state.selectedVertexHandle && state.editTargetMesh) {
+    moveClusteredVertex(state.editTargetMesh, state.selectedVertexHandle, state.vertexHandles, state.softEditRadius);
+  }
+});
+
+// ==================== LIGHTS & STAGE ====================
+const hemiLight = new THREE.HemisphereLight(0xf3f7ff, 0x262933, 0.65);
+scene.add(hemiLight);
+
+const keyLight = new THREE.DirectionalLight(0xfff6ea, 2.1);
+keyLight.position.set(2.4, 3.6, 2.8);
+keyLight.castShadow = true;
+keyLight.shadow.mapSize.set(2048, 2048);
+keyLight.shadow.camera.near = 0.5;
+keyLight.shadow.camera.far = 14;
+keyLight.shadow.camera.left = -2.4;
+keyLight.shadow.camera.right = 2.4;
+keyLight.shadow.camera.top = 2.8;
+keyLight.shadow.camera.bottom = -0.6;
+keyLight.shadow.bias = -0.0005;
+scene.add(keyLight);
+
+const fillLight = new THREE.DirectionalLight(0xbcd6ff, 0.9);
+fillLight.position.set(-2.6, 1.9, 1.8);
+scene.add(fillLight);
+
+const rimLight = new THREE.DirectionalLight(0x7fb4ff, 1.45);
+rimLight.position.set(-1.2, 2.4, -2.8);
+scene.add(rimLight);
+
+const shadowCatcher = new THREE.Mesh(
+  new THREE.PlaneGeometry(12, 12),
+  new THREE.ShadowMaterial({ opacity: 0.36 })
+);
+shadowCatcher.rotation.x = -Math.PI / 2;
+shadowCatcher.position.y = 0.0005;
+shadowCatcher.receiveShadow = true;
+scene.add(shadowCatcher);
+
+const gridHelper = new THREE.GridHelper(12, 24, 0x3b4354, 0x262b36);
+gridHelper.position.y = 0.001;
+scene.add(gridHelper);
+
+const axesHelper = new THREE.AxesHelper(1.2);
+axesHelper.position.y = 0.003;
+scene.add(axesHelper);
+
+const exactBoundsBox = new THREE.Box3Helper(new THREE.Box3(), 0x38bdf8);
+exactBoundsBox.visible = false;
+scene.add(exactBoundsBox);
+
+function createScaleRulerGroup() {
+  const group = new THREE.Group();
+  group.position.set(-1.05, 0, 0);
+  group.visible = false;
+
+  const postMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+  const post = new THREE.Mesh(new THREE.BoxGeometry(0.018, 1.7, 0.018), postMat);
+  post.position.y = 0.85;
+  group.add(post);
+
+  [0.0, 0.5, 1.0, 1.5, 1.7].forEach((h) => {
+    const tick = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.012, 0.012), postMat);
+    tick.position.set(0.06, Math.max(0.006, h), 0);
+    group.add(tick);
+
+    const labelCanvas = document.createElement("canvas");
+    labelCanvas.width = 128;
+    labelCanvas.height = 48;
+    const ctx = labelCanvas.getContext("2d");
+    ctx.fillStyle = "rgba(18, 22, 30, 0.85)";
+    ctx.fillRect(4, 6, 120, 36);
+    ctx.strokeStyle = "#38bdf8";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(4, 6, 120, 36);
+    ctx.fillStyle = "#e5f6ff";
+    ctx.font = "bold 22px Consolas, monospace";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(`${h.toFixed(2)}m`, 64, 25);
+
+    const tex = new THREE.CanvasTexture(labelCanvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true }));
+    sprite.scale.set(0.28, 0.105, 1);
+    sprite.position.set(-0.18, Math.max(0.05, h), 0);
+    group.add(sprite);
+  });
+
+  scene.add(group);
+  return group;
+}
+
+const scaleRulerGroup = createScaleRulerGroup();
+
+function createDefaultPedestal() {
+  const group = new THREE.Group();
+  group.name = "Studio_Pedestal";
+  group.userData.isSceneObject = true;
+  group.userData.isPedestal = true;
+  group.userData.primitiveType = "pedestal";
+
+  const topMat = new THREE.MeshStandardMaterial({ color: 0x626c88, roughness: 0.45, metalness: 0.15 });
+  const top = new THREE.Mesh(new THREE.CylinderGeometry(0.76, 0.79, 0.05, 64), topMat);
+  top.position.y = 0.025;
+  top.receiveShadow = true;
+  top.userData.originalMaterial = topMat;
+  group.add(top);
+
+  const rimMat = new THREE.MeshStandardMaterial({ color: 0x8693b8, roughness: 0.35, metalness: 0.3 });
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.765, 0.012, 16, 64), rimMat);
+  rim.rotation.x = Math.PI / 2;
+  rim.position.y = 0.048;
+  rim.userData.originalMaterial = rimMat;
+  group.add(rim);
+
+  scene.add(group);
+  state.sceneObjects.push(group);
+  return group;
+}
+
+const pedestalGroup = createDefaultPedestal();
+
+// ==================== SHARED SHADING MATERIALS ====================
+const clayMaterial = new THREE.MeshStandardMaterial({ color: 0xc9c2ba, roughness: 0.72, metalness: 0.04, side: THREE.DoubleSide });
+const normalDebugMaterial = new THREE.MeshNormalMaterial({ side: THREE.DoubleSide });
+const wireframeSharedMaterial = new THREE.MeshBasicMaterial({ color: 0x5aa6ff, wireframe: true });
+
+let uvCheckerMaterial = null;
+function getUvCheckerMaterial() {
+  if (uvCheckerMaterial) return uvCheckerMaterial;
+  const size = 512;
+  const cells = 16;
+  const step = size / cells;
+  const c = document.createElement("canvas");
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext("2d");
+  for (let y = 0; y < cells; y++) {
+    for (let x = 0; x < cells; x++) {
+      ctx.fillStyle = (x + y) % 2 === 0 ? "#252a36" : "#e5e9f0";
+      ctx.fillRect(x * step, y * step, step, step);
+    }
+  }
+  ctx.strokeStyle = "#e87d0d";
+  ctx.lineWidth = 4;
+  ctx.strokeRect(2, 2, size - 4, size - 4);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 4;
+  uvCheckerMaterial = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.65, metalness: 0.05, side: THREE.DoubleSide });
+  return uvCheckerMaterial;
+}
+
+let toonGradientMap = null;
+function getToonGradientMap() {
+  if (toonGradientMap) return toonGradientMap;
+  const colors = new Uint8Array([92, 92, 92, 255, 178, 178, 178, 255, 255, 255, 255, 255]);
+  const tex = new THREE.DataTexture(colors, 3, 1, THREE.RGBAFormat);
+  tex.minFilter = THREE.NearestFilter;
+  tex.magFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  toonGradientMap = tex;
+  return tex;
+}
+
+// ==================== UTILITIES ====================
+function showToast(message, type = "info") {
+  const container = document.getElementById("toastContainer");
+  const el = document.createElement("div");
+  el.className = `toast ${type}`;
+  el.textContent = message;
+  container.appendChild(el);
+  setTimeout(() => {
+    el.style.opacity = "0";
+    el.style.transform = "translateY(8px)";
+    setTimeout(() => el.remove(), 260);
+  }, 2400);
+}
+
+function scheduleHeavyTask(preparingMessage, taskFn) {
+  showToast(preparingMessage);
+  requestAnimationFrame(() => setTimeout(taskFn, 24));
+}
+
+function countObjectStats(root) {
+  let triangles = 0;
+  let vertices = 0;
+  let hasSkin = false;
+  let hasUV = false;
+  let hasNormal = false;
+
+  root.traverse((child) => {
+    if (child.isSkinnedMesh) hasSkin = true;
+    if (child.isMesh && !child.userData.isWireOverlay && !child.userData.isLightProxy && !child.userData.isVertexHandle) {
+      const geom = child.geometry;
+      const pos = geom?.getAttribute("position");
+      if (pos) vertices += pos.count;
+      if (geom?.getAttribute("uv")) hasUV = true;
+      if (geom?.getAttribute("normal")) hasNormal = true;
+      if (geom?.index) triangles += Math.round(geom.index.count / 3);
+      else if (pos) triangles += Math.round(pos.count / 3);
+    }
+  });
+
+  return { triangles, vertices, hasSkin, hasUV, hasNormal };
+}
+
+function recomputeCachedSceneStats() {
+  let verts = 0;
+  let tris = 0;
+  for (const obj of state.sceneObjects) {
+    if (!obj.visible) continue;
+    const stats = countObjectStats(obj);
+    verts += stats.vertices;
+    tris += stats.triangles;
+  }
+  state.cachedVertCount = verts;
+  state.cachedTriCount = tris;
+}
+
+function refreshSelectionHelpers() {
+  if (!state.selectedObject || state.mode === "edit") {
+    exactBoundsBox.visible = false;
+    hudBounds.textContent = "--";
+    return;
+  }
+  state.selectedObject.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(state.selectedObject);
+  if (!box.isEmpty()) {
+    const size = box.getSize(new THREE.Vector3());
+    hudBounds.textContent = `${size.x.toFixed(2)}×${size.y.toFixed(2)}×${size.z.toFixed(2)}m`;
+    exactBoundsBox.box.copy(box);
+    exactBoundsBox.visible = state.showBounds;
+  } else {
+    exactBoundsBox.visible = false;
+    hudBounds.textContent = "--";
+  }
+}
+
+function setToggleState(stateKey, checkboxId, btnId, visible, onAfter = null) {
+  state[stateKey] = visible;
+  document.getElementById(checkboxId).checked = visible;
+  document.getElementById(btnId).classList.toggle("active", visible);
+  if (onAfter) onAfter(visible);
+}
+
+// ==================== MATERIAL & SHADING ENGINE ====================
+function ensureOriginalMaterialRefs(root) {
+  root.traverse((child) => {
+    if (!child.isMesh || child.userData.isWireOverlay || child.userData.isLightProxy) return;
+    if (!child.userData.originalMaterial) {
+      child.userData.originalMaterial = child.material;
+    }
+    if (!child.userData.overlayMesh && child.geometry) {
+      const overlayMat = new THREE.MeshBasicMaterial({
+        color: 0x70b8ff,
+        wireframe: true,
+        transparent: true,
+        opacity: 0.28,
+      });
+      const overlayMesh = new THREE.Mesh(child.geometry, overlayMat);
+      overlayMesh.userData.isWireOverlay = true;
+      overlayMesh.visible = state.wireOverlay && state.shading !== "wireframe";
+      overlayMesh.scale.setScalar(1.0008);
+      child.add(overlayMesh);
+      child.userData.overlayMesh = overlayMesh;
+    }
+  });
+}
+
+function applyShadingToObject(root) {
+  root.traverse((child) => {
+    if (!child.isMesh || child.userData.isWireOverlay || child.userData.isLightProxy || child.userData.isVertexHandle) return;
+    const orig = child.userData.originalMaterial;
+    if (!orig) return;
+
+    if (state.shading === "pbr") {
+      child.material = orig;
+    } else if (state.shading === "toon") {
+      if (!child.userData.toonMaterial) {
+        child.userData.toonMaterial = new THREE.MeshToonMaterial({
+          color: orig.color ? orig.color.clone() : new THREE.Color(0xffffff),
+          map: orig.map || null,
+          gradientMap: getToonGradientMap(),
+          side: THREE.DoubleSide,
+        });
+      }
+      if (orig.color) child.userData.toonMaterial.color.copy(orig.color);
+      child.material = child.userData.toonMaterial;
+    } else if (state.shading === "clay") {
+      child.material = clayMaterial;
+    } else if (state.shading === "matcap") {
+      child.material = getMatCapMaterial(state.matcapPreset);
+    } else if (state.shading === "normal") {
+      child.material = normalDebugMaterial;
+    } else if (state.shading === "uv") {
+      child.material = getUvCheckerMaterial();
+    } else if (state.shading === "wireframe") {
+      child.material = wireframeSharedMaterial;
+    }
+
+    if (child.userData.overlayMesh) {
+      child.userData.overlayMesh.visible = state.wireOverlay && state.shading !== "wireframe";
+    }
+  });
+}
+
+function setShadingMode(mode) {
+  state.shading = mode;
+  state.sceneObjects.forEach(applyShadingToObject);
+  document.querySelectorAll("#shadingGroup .seg-btn").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.shading === mode);
+  });
+  updateHudText();
+}
+
+// ==================== MESHOPT LOD DECIMATOR ====================
+function decimateSelectedLod() {
+  const targetObj = state.selectedObject;
+  if (!targetObj || targetObj.isPointLight) {
+    return showToast("Select a mesh object first", "error");
+  }
+  const ratio = Number(document.getElementById("lodTargetRatio").value);
+  scheduleHeavyTask(`Generating ${Math.round(ratio * 100)}% LOD via Meshopt...`, async () => {
+    try {
+      const count = await decimateObjectLod(targetObj, ratio);
+      if (!count) return showToast("No mesh geometry found", "error");
+
+      targetObj.userData.cachedTopo = null;
+      recomputeCachedSceneStats();
+      refreshSelectionHelpers();
+      syncInspectorAll();
+      refreshEngineAndCodeIfVisible();
+      showToast(`LOD applied (${Math.round(ratio * 100)}%)!`, "success");
+    } catch (err) {
+      console.error(err);
+      showToast(`LOD failed: ${err?.message || "Unknown"}`, "error");
+    }
+  });
+}
+
+function restoreOriginalLod() {
+  const targetObj = state.selectedObject;
+  if (!targetObj) return;
+  const restored = restoreObjectLod(targetObj);
+  if (restored === 0) return showToast("Already at original resolution", "info");
+  targetObj.userData.cachedTopo = null;
+  recomputeCachedSceneStats();
+  refreshSelectionHelpers();
+  syncInspectorAll();
+  refreshEngineAndCodeIfVisible();
+  showToast("Restored original geometry!", "success");
+}
+
+// ==================== ANIMATION CLIP PLAYER ====================
+function setupAnimations(root, animations) {
+  if (state.animMixer) {
+    state.animMixer.stopAllAction();
+    state.animMixer = null;
+  }
+  state.animClips = animations || [];
+  state.animAction = null;
+  state.animPlaying = false;
+
+  const noneNote = document.getElementById("animNoneNote");
+  const ctrlWrap = document.getElementById("animControlsWrap");
+  const animSelect = document.getElementById("animSelect");
+
+  if (!state.animClips.length) {
+    noneNote.classList.remove("hidden");
+    ctrlWrap.classList.add("hidden");
+    return;
+  }
+
+  noneNote.classList.add("hidden");
+  ctrlWrap.classList.remove("hidden");
+  animSelect.innerHTML = "";
+  state.animClips.forEach((clip, idx) => {
+    const opt = document.createElement("option");
+    opt.value = String(idx);
+    opt.textContent = `${clip.name || `Clip ${idx + 1}`} (${clip.duration.toFixed(2)}s)`;
+    animSelect.appendChild(opt);
+  });
+
+  state.animMixer = new THREE.AnimationMixer(root);
+  selectAnimationClip(0, true);
+}
+
+function selectAnimationClip(index, autoPlay = false) {
+  if (!state.animMixer || !state.animClips[index]) return;
+  state.animMixer.stopAllAction();
+  const clip = state.animClips[index];
+  state.animAction = state.animMixer.clipAction(clip);
+  state.animAction.play();
+  state.animAction.paused = !autoPlay;
+  state.animPlaying = autoPlay;
+
+  const scrub = document.getElementById("animScrub");
+  scrub.max = String(Math.max(0.01, clip.duration));
+  scrub.value = "0";
+  document.getElementById("valAnimTime").textContent = "0.00s";
+}
+
+// ==================== CUSTOM HDRI ENVIRONMENT LOADER ====================
+const hdrLoader = new HDRLoader();
+const exrLoader = new EXRLoader();
+
+function loadCustomHdri(file) {
+  const ext = file.name.split(".").pop().toLowerCase();
+  if (ext !== "hdr" && ext !== "exr") return showToast("Choose .HDR or .EXR file", "error");
+  const url = URL.createObjectURL(file);
+  const loader = ext === "exr" ? exrLoader : hdrLoader;
+
+  showToast(`Loading ${file.name}...`);
+  loader.load(
+    url,
+    (texture) => {
+      texture.mapping = THREE.EquirectangularReflectionMapping;
+      const envMap = pmrem.fromEquirectangular(texture).texture;
+      texture.dispose();
+      URL.revokeObjectURL(url);
+
+      if (state.customEnvMap) state.customEnvMap.dispose();
+      state.customEnvMap = envMap;
+      scene.environment = envMap;
+      document.getElementById("hdriStatusLabel").textContent = file.name;
+      showToast(`HDRI active: ${file.name}`, "success");
+    },
+    undefined,
+    () => {
+      URL.revokeObjectURL(url);
+      showToast(`Failed to parse ${file.name}`, "error");
+    }
+  );
+}
+
+function resetEnvironmentToDefault() {
+  if (state.customEnvMap) {
+    state.customEnvMap.dispose();
+    state.customEnvMap = null;
+  }
+  scene.environment = defaultEnvTexture;
+  document.getElementById("hdriStatusLabel").textContent = "RoomEnvironment (Built-in)";
+  showToast("Reset to built-in Studio Environment");
+}
+
+// ==================== MEMORY-SAFE DISPOSAL & REGISTRATION ====================
+let heroCharacterObject = null;
+
+function disposeMaterialAndTextures(mat) {
+  if (!mat) return;
+  if (Array.isArray(mat)) {
+    mat.forEach(disposeMaterialAndTextures);
+    return;
+  }
+  ["map", "normalMap", "roughnessMap", "metalnessMap", "emissiveMap", "aoMap"].forEach((prop) => {
+    if (mat[prop] && typeof mat[prop].dispose === "function") {
+      mat[prop].dispose();
+    }
+  });
+  mat.dispose();
+}
+
+function disposeObjectTree(root) {
+  root.traverse((child) => {
+    if (child.isMesh) {
+      if (child.userData.isWireOverlay) {
+        child.material?.dispose();
+        return;
+      }
+      child.geometry?.dispose();
+      if (child.userData.originalGeometry && child.userData.originalGeometry !== child.geometry) {
+        child.userData.originalGeometry.dispose();
+      }
+      child.userData.toonMaterial?.dispose();
+      const orig = child.userData.originalMaterial;
+      if (orig && orig !== clayMaterial && orig !== normalDebugMaterial && orig !== wireframeSharedMaterial && orig !== uvCheckerMaterial) {
+        disposeMaterialAndTextures(orig);
+      }
+    }
+  });
+}
+
+function registerSceneObject(obj, { prepend = false, skipUndo = false, toastMsg = null } = {}) {
+  ensureOriginalMaterialRefs(obj);
+  applyShadingToObject(obj);
+  scene.add(obj);
+  if (prepend) state.sceneObjects.unshift(obj);
+  else state.sceneObjects.push(obj);
+
+  recomputeCachedSceneStats();
+  selectObject(obj);
+  if (!skipUndo) pushUndo({ type: "add", object: obj });
+  if (toastMsg) showToast(toastMsg, "success");
+}
+
+function snapObjectToFloor(obj, targetFloorY = null) {
+  const floorY = targetFloorY !== null ? targetFloorY : (pedestalGroup.visible ? 0.05 : 0.0);
+  obj.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(obj);
+  if (!box.isEmpty()) obj.position.y += floorY - box.min.y;
+}
+
+function loadHeroCharacter(filename) {
+  if (recState.active) stopTurntableRecording();
+  state.activeCharacterFile = filename;
+  loadingOverlay.classList.remove("hidden");
+  loadingText.textContent = `${state.lang === "en" ? "Loading 3D model" : "Memuat model 3D"} (${filename})...`;
+
+  if (heroCharacterObject) {
+    if (state.selectedObject === heroCharacterObject) selectObject(null);
+    scene.remove(heroCharacterObject);
+    state.sceneObjects = state.sceneObjects.filter((o) => o !== heroCharacterObject);
+    disposeObjectTree(heroCharacterObject);
+    heroCharacterObject = null;
+  }
+
+  loadGlbUrl(
+    `./${encodeURIComponent(filename)}`,
+    (gltf) => {
+      const wrapper = new THREE.Group();
+      wrapper.name = filename.includes("(1)") ? "Adventurer_Mage_Geo" : "Adventurer_Mage_PBR";
+      wrapper.userData.isSceneObject = true;
+      wrapper.userData.isHeroCharacter = true;
+      wrapper.userData.primitiveType = "hero";
+
+      const inner = gltf.scene;
+      inner.rotation.y = Math.PI;
+      inner.traverse((child) => {
+        if (child.isMesh) {
+          child.castShadow = true;
+          child.receiveShadow = true;
+        }
+      });
+      wrapper.add(inner);
+
+      wrapper.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(wrapper);
+      const center = box.getCenter(new THREE.Vector3());
+      inner.position.set(-center.x, 0, -center.z);
+      snapObjectToFloor(wrapper);
+
+      heroCharacterObject = wrapper;
+      setupAnimations(inner, gltf.animations);
+      registerSceneObject(wrapper, { prepend: true, skipUndo: true, toastMsg: `Loaded ${wrapper.name}` });
+      refreshEngineAndCodeIfVisible();
+      loadingOverlay.classList.add("hidden");
+    },
+    (evt) => {
+      if (evt.total > 0) {
+        const pct = Math.min(100, Math.round((evt.loaded / evt.total) * 100));
+        loadingText.textContent = `${filename}... ${pct}%`;
+      }
+    },
+    () => {
+      loadingOverlay.classList.add("hidden");
+      if (!heroCharacterObject) {
+        const starter = createPrimitive("cube", "Starter_Cube.001", true);
+        starter.position.set(0, 0.305, 0);
+        selectObject(starter);
+        showToast("Starter scene ready — import or drop any 3D model", "info");
+      } else {
+        showToast(`Optional asset not found: ${filename}`, "info");
+      }
+    }
+  );
+}
+
+function createPrimitive(type, customName = null, skipUndo = false) {
+  let obj;
+  if (type === "pointlight") {
+    const light = new THREE.PointLight(0xfff3d6, 5, 20);
+    light.position.set(1.6, 2.2, 1.6);
+    const bulb = new THREE.Mesh(
+      new THREE.SphereGeometry(0.1, 10, 10),
+      new THREE.MeshBasicMaterial({ color: 0xffd166, wireframe: true })
+    );
+    bulb.userData.isLightProxy = true;
+    light.add(bulb);
+    light.name = customName || `PointLight.${String(state.objectCounter++).padStart(3, "0")}`;
+    light.userData.isSceneObject = true;
+    light.userData.primitiveType = "pointlight";
+    obj = light;
+  } else {
+    let geometry;
+    switch (type) {
+      case "cube": geometry = new THREE.BoxGeometry(0.6, 0.6, 0.6, 4, 4, 4); break;
+      case "sphere": geometry = new THREE.SphereGeometry(0.35, 24, 16); break;
+      case "cylinder": geometry = new THREE.CylinderGeometry(0.45, 0.45, 0.25, 24, 2); break;
+      case "cone": geometry = new THREE.ConeGeometry(0.42, 0.7, 24, 2); break;
+      case "icosahedron": geometry = new THREE.IcosahedronGeometry(0.38, 1); break;
+      case "plane": geometry = new THREE.PlaneGeometry(3, 3, 8, 8); geometry.rotateX(-Math.PI / 2); break;
+      case "torus": geometry = new THREE.TorusGeometry(0.35, 0.12, 14, 32); break;
+      default: geometry = new THREE.BoxGeometry(0.6, 0.6, 0.6, 4, 4, 4);
+    }
+    const mat = new THREE.MeshStandardMaterial({
+      color: 0x9aa4b8,
+      roughness: 0.55,
+      metalness: 0.12,
+      side: type === "plane" ? THREE.DoubleSide : THREE.FrontSide,
+    });
+    const mesh = new THREE.Mesh(geometry, mat);
+    mesh.position.set(0.95, type === "plane" ? 0.004 : 0.35, 0);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.name = customName || `${type.charAt(0).toUpperCase() + type.slice(1)}.${String(state.objectCounter++).padStart(3, "0")}`;
+    mesh.userData.isSceneObject = true;
+    mesh.userData.primitiveType = type;
+    mesh.userData.originalMaterial = mat;
+    initBaseGeometryData(mesh);
+    obj = mesh;
+  }
+
+  registerSceneObject(obj, { skipUndo, toastMsg: skipUndo ? null : `Added ${obj.name}` });
+  return obj;
+}
+
+function handleDisk3DImport(file) {
+  showToast(`Importing ${file.name}...`);
+  import3DFileFromDisk(
+    file,
+    (root, animations) => {
+      root.name = root.name || file.name.replace(/\.[^/.]+$/, "");
+      root.userData.isSceneObject = true;
+      root.userData.primitiveType = "imported";
+      root.traverse((child) => {
+        if (child.isMesh) {
+          if (!child.material) {
+            child.material = new THREE.MeshStandardMaterial({ color: 0xcccccc, roughness: 0.55, metalness: 0.1 });
+          }
+          child.castShadow = true;
+          child.receiveShadow = true;
+          initBaseGeometryData(child);
+        }
+      });
+      snapObjectToFloor(root);
+      if (animations.length > 0) setupAnimations(root, animations);
+      registerSceneObject(root, { toastMsg: `Imported ${file.name}` });
+      refreshEngineAndCodeIfVisible();
+    },
+    (err) => {
+      console.error(err);
+      showToast(`Import failed: ${err?.message || "Unsupported file"}`, "error");
+    }
+  );
+}
+
+// ==================== SELECTION, DUPLICATE, DELETE, HISTORY ====================
+function selectObject(obj) {
+  if (state.mode === "edit") exitEditMode();
+  state.selectedObject = obj;
+
+  if (obj) {
+    transformControls.attach(obj);
+    refreshSelectionHelpers();
+    statusSelected.textContent = obj.name;
+  } else {
+    transformControls.detach();
+    exactBoundsBox.visible = false;
+    hudBounds.textContent = "--";
+    statusSelected.textContent = "None";
+  }
+
+  renderOutliner();
+  syncInspectorAll();
+  refreshEngineAndCodeIfVisible();
+}
+
+function frameSelectedObject() {
+  const targetObj = state.selectedObject || heroCharacterObject || pedestalGroup;
+  if (!targetObj) return;
+  targetObj.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(targetObj);
+  if (box.isEmpty()) return;
+
+  const center = box.getCenter(new THREE.Vector3());
+  const sphere = box.getBoundingSphere(new THREE.Sphere());
+  const vFovRad = THREE.MathUtils.degToRad(camera.fov);
+  const hFovRad = 2 * Math.atan(Math.tan(vFovRad / 2) * Math.max(0.4, camera.aspect));
+  const minSin = Math.min(Math.sin(vFovRad / 2), Math.sin(hFovRad / 2));
+  const dist = Math.max(0.85, (sphere.radius / minSin) * 1.15);
+
+  const dir = camera.position.clone().sub(orbit.target);
+  if (dir.lengthSq() < 0.001) dir.set(0.45, 0.25, 1);
+  dir.normalize();
+
+  startCameraTween(center.clone().addScaledVector(dir, dist), center);
+}
+
+function deleteSelectedObject() {
+  const obj = state.selectedObject;
+  if (!obj) return;
+  if (obj === heroCharacterObject) {
+    showToast(state.lang === "en" ? "Use File menu to swap hero character (or hide via Outliner)" : "Gunakan menu File untuk mengganti karakter utama (atau sembunyikan di Outliner)", "info");
+    return;
+  }
+  if (state.mode === "edit") exitEditMode();
+  scene.remove(obj);
+  state.sceneObjects = state.sceneObjects.filter((o) => o !== obj);
+  pushUndo({ type: "delete", object: obj });
+  recomputeCachedSceneStats();
+  selectObject(heroCharacterObject || null);
+  showToast(`Deleted ${obj.name}`);
+}
+
+function duplicateSelectedObject() {
+  const src = state.selectedObject;
+  if (!src) return;
+  if (src === heroCharacterObject) {
+    showToast(state.lang === "en" ? "Hero duplication disabled to protect browser RAM" : "Duplikasi karakter 1.33M tris dinonaktifkan untuk menjaga RAM browser", "info");
+    return;
+  }
+  if (state.mode === "edit") exitEditMode();
+
+  const clone = src.clone();
+  clone.traverse((child) => {
+    if (child.isMesh && !child.userData.isWireOverlay && !child.userData.isLightProxy) {
+      child.geometry = child.geometry.clone();
+      const orig = child.userData.originalMaterial || child.material;
+      child.material = orig.clone();
+      child.userData.originalMaterial = child.material;
+      delete child.userData.overlayMesh;
+      delete child.userData.toonMaterial;
+      initBaseGeometryData(child);
+    }
+  });
+  clone.position.x += 0.45;
+  clone.position.z += 0.45;
+  clone.name = `${src.name.split(".")[0]}.${String(state.objectCounter++).padStart(3, "0")}`;
+  clone.userData.isSceneObject = true;
+
+  registerSceneObject(clone, { toastMsg: `Duplicated ${clone.name}` });
+}
+
+function captureTransform(obj) {
+  return { pos: obj.position.clone(), rot: obj.rotation.clone(), scl: obj.scale.clone() };
+}
+
+function applyTransformSnapshot(obj, snap) {
+  obj.position.copy(snap.pos);
+  obj.rotation.copy(snap.rot);
+  obj.scale.copy(snap.scl);
+  refreshSelectionHelpers();
+  syncTransformInputs();
+}
+
+function pushUndo(action) {
+  state.undoStack.push(action);
+  if (state.undoStack.length > 40) state.undoStack.shift();
+  state.redoStack = [];
+}
+
+function applyHistoryAction(action, isUndo) {
+  if (action.type === "transform") {
+    applyTransformSnapshot(action.object, isUndo ? action.before : action.after);
+    return;
+  }
+  const shouldRestore = (action.type === "delete" && isUndo) || (action.type === "add" && !isUndo);
+  if (shouldRestore) {
+    scene.add(action.object);
+    state.sceneObjects.push(action.object);
+    recomputeCachedSceneStats();
+    selectObject(action.object);
+  } else {
+    scene.remove(action.object);
+    state.sceneObjects = state.sceneObjects.filter((o) => o !== action.object);
+    if (state.selectedObject === action.object) selectObject(heroCharacterObject || null);
+    recomputeCachedSceneStats();
+    renderOutliner();
+  }
+}
+
+function undo() {
+  const action = state.undoStack.pop();
+  if (!action) return showToast("Nothing to undo");
+  state.redoStack.push(action);
+  applyHistoryAction(action, true);
+  showToast("Undo");
+}
+
+function redo() {
+  const action = state.redoStack.pop();
+  if (!action) return showToast("Nothing to redo");
+  state.undoStack.push(action);
+  applyHistoryAction(action, false);
+  showToast("Redo");
+}
+
+// ==================== EDIT MODE (WITH SINGLE-CHILD GROUP SUPPORT & CLEAN DISPOSE) ====================
+function toggleEditMode() {
+  if (state.mode === "object") {
+    const mesh = resolveSingleEditableMesh(state.selectedObject);
+    if (!mesh) {
+      showToast(state.lang === "en" ? "Select a single Mesh to enter Edit Mode" : "Pilih satu objek Mesh untuk masuk Edit Mode", "error");
+      return;
+    }
+    const vertCount = mesh.geometry?.attributes?.position?.count || 0;
+    if (vertCount > MAX_EDIT_VERTICES) {
+      showToast(`Edit Mode ≤ ${MAX_EDIT_VERTICES.toLocaleString()} verts`, "info");
+      return;
+    }
+    enterEditMode(mesh);
+  } else {
+    exitEditMode();
+  }
+}
+
+function enterEditMode(mesh) {
+  state.mode = "edit";
+  state.editTargetMesh = mesh;
+  transformControls.detach();
+  exactBoundsBox.visible = false;
+
+  const { handleGroup, handleGeo, handles } = buildVertexHandleOverlay(mesh);
+  state.vertexHandleGeo = handleGeo;
+  state.vertexHandles = handles;
+  state.vertexHandlesGroup = handleGroup;
+  state.selectedVertexHandle = null;
+  updateModeUI();
+  showToast(`Edit Mode: ${state.vertexHandles.length} vertices`);
+}
+
+function exitEditMode() {
+  if (state.mode !== "edit") return;
+  if (state.editTargetMesh && state.vertexHandlesGroup) {
+    state.editTargetMesh.remove(state.vertexHandlesGroup);
+    state.vertexHandles.forEach((h) => h.material?.dispose());
+    state.vertexHandleGeo?.dispose();
+    initBaseGeometryData(state.editTargetMesh);
+  }
+  state.vertexHandleGeo = null;
+  state.vertexHandlesGroup = null;
+  state.vertexHandles = [];
+  state.selectedVertexHandle = null;
+  state.editTargetMesh = null;
+  state.mode = "object";
+  if (state.selectedObject) {
+    transformControls.attach(state.selectedObject);
+    refreshSelectionHelpers();
+  }
+  updateModeUI();
+}
+
+function selectVertexHandle(handle) {
+  if (state.selectedVertexHandle) state.selectedVertexHandle.material.color.setHex(0xe87d0d);
+  state.selectedVertexHandle = handle;
+  if (handle) {
+    handle.material.color.setHex(0x00ffaa);
+    transformControls.setMode("translate");
+    transformControls.attach(handle);
+  } else {
+    transformControls.detach();
+  }
+}
+
+function updateModeUI() {
+  const isEdit = state.mode === "edit";
+  document.getElementById("editModeBanner").classList.toggle("hidden", !isEdit);
+  document.getElementById("btnModeToggle").classList.toggle("edit-active", isEdit);
+  document.getElementById("labelModeShort").textContent = isEdit ? "EDIT" : "OBJ";
+  statusMode.textContent = isEdit ? "EDIT MODE" : "OBJECT MODE";
+  statusMode.classList.toggle("edit", isEdit);
+}
+
+// ==================== PROCEDURAL MODIFIERS ====================
+function applyModifiersToSelected() {
+  if (!state.selectedObject?.isMesh) return;
+  state.selectedObject.userData.cachedTopo = null;
+  applyProceduralModifiers(state.selectedObject);
+  refreshSelectionHelpers();
+}
+
+// ==================== OUTLINER ====================
+function renderOutliner() {
+  renderSceneOutliner({
+    outlinerList,
+    outlinerCount,
+    sceneObjects: state.sceneObjects,
+    selectedObject: state.selectedObject,
+    heroCharacterObject,
+    onSelect: (obj) => selectObject(obj),
+    onToggleVisibility: (obj) => {
+      obj.visible = !obj.visible;
+      if (obj === pedestalGroup) document.getElementById("pedestalToggle").checked = obj.visible;
+      recomputeCachedSceneStats();
+      renderOutliner();
+    },
+    onDelete: (obj) => {
+      selectObject(obj);
+      deleteSelectedObject();
+    },
+    onRename: (obj, newName) => {
+      obj.name = newName;
+      if (state.selectedObject === obj) statusSelected.textContent = obj.name;
+      renderOutliner();
+    },
+  });
+}
+
+function getFirstEditableMeshMaterial(obj) {
+  let found = null;
+  if (!obj) return null;
+  obj.traverse((child) => {
+    if (!found && child.isMesh && !child.userData.isWireOverlay && !child.userData.isLightProxy) {
+      found = child.userData.originalMaterial || child.material;
+    }
+  });
+  return found;
+}
+
+function syncTransformInputs() {
+  const obj = state.selectedObject;
+  document.getElementById("noSelectionTransform").classList.toggle("hidden", !!obj);
+  document.getElementById("transformControlsWrap").classList.toggle("hidden", !obj);
+  if (!obj) return;
+
+  document.getElementById("inpPosX").value = obj.position.x.toFixed(2);
+  document.getElementById("inpPosY").value = obj.position.y.toFixed(2);
+  document.getElementById("inpPosZ").value = obj.position.z.toFixed(2);
+
+  document.getElementById("inpRotX").value = THREE.MathUtils.radToDeg(obj.rotation.x).toFixed(1);
+  document.getElementById("inpRotY").value = THREE.MathUtils.radToDeg(obj.rotation.y).toFixed(1);
+  document.getElementById("inpRotZ").value = THREE.MathUtils.radToDeg(obj.rotation.z).toFixed(1);
+
+  document.getElementById("inpSclX").value = obj.scale.x.toFixed(2);
+  document.getElementById("inpSclY").value = obj.scale.y.toFixed(2);
+  document.getElementById("inpSclZ").value = obj.scale.z.toFixed(2);
+
+  const stats = countObjectStats(obj);
+  obj.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(obj);
+  const size = box.isEmpty() ? new THREE.Vector3() : box.getSize(new THREE.Vector3());
+
+  statSelectedName.textContent = obj.name;
+  statTriangles.textContent = stats.triangles.toLocaleString("en-US");
+  statVertices.textContent = stats.vertices.toLocaleString("en-US");
+  statDims.textContent = `${size.x.toFixed(2)} × ${size.y.toFixed(2)} × ${size.z.toFixed(2)}`;
+  statAttrs.textContent = obj.isPointLight ? "Light Source" : `${stats.hasUV ? "UV ✓" : "No UV"} • ${stats.hasNormal ? "Norm ✓" : "No Norm"}`;
+  statGround.textContent = box.isEmpty() ? "—" : `minY = ${box.min.y.toFixed(3)}m`;
+
+  if (obj.isPointLight) {
+    statAreaVol.textContent = "—";
+    statTopology.textContent = "Light Emitter";
+  } else {
+    if (!obj.userData.cachedTopo || stats.triangles <= 40000) {
+      obj.userData.cachedTopo = computeObjectTopologyMetrics(obj);
+    }
+    const t = obj.userData.cachedTopo;
+    statAreaVol.textContent = `${t.areaM2.toFixed(2)} m² / ${Math.round(t.volumeCm3).toLocaleString("en-US")} cm³`;
+    statTopology.textContent = t.topologySkipped
+      ? `Hi-Poly (${stats.triangles.toLocaleString("en-US")})`
+      : (t.isWatertight ? "Watertight ✓" : `${t.openEdges} open • ${t.nonManifoldEdges} non-man`);
+  }
+  statRig.textContent = obj.isPointLight ? "Point Light" : stats.hasSkin ? "Skinned / Rigged" : "Unrigged (Static)";
+}
+
+function syncInspectorAll() {
+  syncTransformInputs();
+  const obj = state.selectedObject;
+  const isLight = Boolean(obj?.isPointLight);
+  const mat = !isLight ? getFirstEditableMeshMaterial(obj) : null;
+
+  document.getElementById("noSelectionMaterial").classList.toggle("hidden", Boolean(mat || isLight));
+  document.getElementById("materialControlsWrap").classList.toggle("hidden", !mat);
+  document.getElementById("lightControlsWrap").classList.toggle("hidden", !isLight);
+
+  if (mat) {
+    if (mat.color) document.getElementById("matColor").value = "#" + mat.color.getHexString();
+    const rough = typeof mat.roughness === "number" ? mat.roughness : 1;
+    const metal = typeof mat.metalness === "number" ? mat.metalness : 0;
+    document.getElementById("matRoughness").value = rough;
+    document.getElementById("valRoughness").textContent = rough.toFixed(2);
+    document.getElementById("matMetalness").value = metal;
+    document.getElementById("valMetalness").textContent = metal.toFixed(2);
+    if (mat.emissive) document.getElementById("matEmissive").value = "#" + mat.emissive.getHexString();
+    const emInt = typeof mat.emissiveIntensity === "number" ? mat.emissiveIntensity : 0;
+    document.getElementById("matEmissiveInt").value = emInt;
+    document.getElementById("valEmissiveInt").textContent = emInt.toFixed(2);
+    const opa = typeof mat.opacity === "number" ? mat.opacity : 1;
+    document.getElementById("matOpacity").value = opa;
+    document.getElementById("valOpacity").textContent = opa.toFixed(2);
+    document.getElementById("matFlat").checked = Boolean(mat.flatShading);
+  } else if (isLight) {
+    document.getElementById("lightColor").value = "#" + obj.color.getHexString();
+    document.getElementById("lightIntensity").value = obj.intensity;
+    document.getElementById("valLightInt").textContent = obj.intensity.toFixed(1);
+  }
+
+  const modEligible = Boolean(obj?.isMesh && obj.userData.modifiers);
+  document.getElementById("modifiersControlsWrap").classList.toggle("hidden", !modEligible);
+  const editableMesh = resolveSingleEditableMesh(obj);
+  ["btnMeshSubdivide", "btnMeshSmooth", "btnMeshMirrorX", "btnMeshFlipNorm", "btnMeshCenterPivot"].forEach((id) => {
+    const b = document.getElementById(id);
+    if (b) b.disabled = !editableMesh;
+  });
+  const modNote = document.getElementById("modGuardNote");
+  if (!obj) {
+    modNote.textContent = translate(state.lang, "modDefault");
+  } else if (!modEligible) {
+    modNote.textContent = translate(state.lang, "modDisabled", { name: obj.name });
+  } else {
+    modNote.textContent = translate(state.lang, "modActive", { name: obj.name });
+    const mods = obj.userData.modifiers;
+    document.getElementById("modTwist").value = mods.twist;
+    document.getElementById("valModTwist").textContent = `${mods.twist}°`;
+    document.getElementById("modTaper").value = mods.taper;
+    document.getElementById("valModTaper").textContent = mods.taper.toFixed(2);
+    document.getElementById("modNoise").value = mods.noise;
+    document.getElementById("valModNoise").textContent = mods.noise.toFixed(2);
+    document.getElementById("modSpherify").value = mods.spherify;
+    document.getElementById("valModSpherify").textContent = mods.spherify.toFixed(2);
+  }
+}
+
+// ==================== ENGINE PREFLIGHT AUDIT & CODE BRIDGE ====================
+function refreshEngineAudit() {
+  const targetObj = state.selectedObject || heroCharacterObject;
+  const profileKey = document.getElementById("engineProfileSelect").value;
+  const metaBox = document.getElementById("engineMetaBox");
+  const listEl = document.getElementById("engineChecklist");
+
+  if (!targetObj) {
+    metaBox.textContent = "No active mesh object.";
+    listEl.innerHTML = "";
+    return;
+  }
+
+  const stats = countObjectStats(targetObj);
+  targetObj.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(targetObj);
+  const size = box.isEmpty() ? new THREE.Vector3() : box.getSize(new THREE.Vector3());
+  const minY = box.isEmpty() ? 0 : box.min.y;
+  const topo = targetObj.isPointLight ? null : (targetObj.userData.cachedTopo || computeObjectTopologyMetrics(targetObj));
+
+  const { profile, checks } = evaluateEngineCompatibility(profileKey, stats, size, minY, topo);
+  metaBox.innerHTML = `<strong>${profile.upAxis}</strong> • ${profile.unit} • ${profile.forward}<br/>Recommended: <strong>${profile.recommendedFormats}</strong>`;
+  listEl.innerHTML = "";
+  checks.forEach((chk) => {
+    const li = document.createElement("li");
+    li.className = chk.level;
+    li.textContent = chk.text;
+    listEl.appendChild(li);
+  });
+}
+
+function refreshCodeBridge() {
+  const key = document.getElementById("codeEngineSelect").value;
+  const meta = ENGINE_META[key] || ENGINE_META["three-js"];
+  document.getElementById("codeLangBadge").textContent = meta.lang;
+  document.getElementById("codeExtBadge").textContent = meta.ext;
+  document.getElementById("codePreviewBox").textContent = generateEngineCode(key, {
+    file: state.activeCharacterFile,
+    camPos: camera.position,
+    camTarget: orbit.target,
+    exposure: renderer.toneMappingExposure,
+    ambient: hemiLight.intensity,
+    sun: keyLight.intensity,
+    bgHex: "#" + scene.background.getHexString(),
+    turntable: state.turntable,
+    turntableSpeed: state.turntableSpeed,
+  });
+}
+
+function refreshEngineAndCodeIfVisible() {
+  if (!document.getElementById("tab-code").classList.contains("hidden")) {
+    refreshEngineAudit();
+    refreshCodeBridge();
+  }
+}
+
+function runMultiFormatExport(format, scope = "selected") {
+  if (format === "glb" || format === "gltf") {
+    const isBin = format === "glb";
+    scheduleHeavyTask(`Exporting .${format.toUpperCase()}...`, () => {
+      exportAsGLTF(
+        state.sceneObjects,
+        state.selectedObject,
+        scope,
+        isBin,
+        () => showToast(`Exported .${format.toUpperCase()}!`, "success"),
+        (err) => showToast(`Export failed: ${err?.message || "Unknown"}`, "error")
+      );
+    });
+  } else if (format === "obj") {
+    scheduleHeavyTask("Exporting .OBJ...", () => {
+      try {
+        exportAsOBJ(state.sceneObjects, state.selectedObject, scope);
+        showToast("Exported .OBJ!", "success");
+      } catch (err) {
+        showToast(`Export OBJ failed: ${err.message}`, "error");
+      }
+    });
+  } else if (format === "stl") {
+    scheduleHeavyTask("Exporting Binary .STL...", () => {
+      try {
+        exportAsSTL(state.sceneObjects, state.selectedObject, scope);
+        showToast("Exported Binary .STL!", "success");
+      } catch (err) {
+        showToast(`Export STL failed: ${err.message}`, "error");
+      }
+    });
+  } else if (format === "ply") {
+    scheduleHeavyTask("Exporting Binary .PLY...", () => {
+      exportAsPLY(state.sceneObjects, state.selectedObject, scope, () => showToast("Exported .PLY!", "success"));
+    });
+  } else if (format === "usdz") {
+    scheduleHeavyTask("Exporting .USDZ...", async () => {
+      try {
+        await exportAsUSDZ(state.sceneObjects, state.selectedObject, scope);
+        showToast("Exported .USDZ!", "success");
+      } catch (err) {
+        showToast(`Export USDZ failed: ${err.message}`, "error");
+      }
+    });
+  }
+}
+
+// ==================== CAMERA BOOKMARKS, QUAD-VIEW & PRESETS ====================
+function renderBookmarkButtons() {
+  const names = ["Cam A", "Cam B", "Cam C", "Cam D"];
+  const emptyLbl = translate(state.lang, "emptySlot");
+  document.querySelectorAll(".bm-load").forEach((btn) => {
+    const idx = Number(btn.dataset.slot);
+    const saved = state.bookmarks[idx];
+    btn.textContent = saved ? `${names[idx]} ✓` : `${names[idx]} (${emptyLbl})`;
+    btn.classList.toggle("accent", Boolean(saved));
+  });
+}
+
+function saveCameraBookmark(slotIdx) {
+  state.bookmarks[slotIdx] = { pos: camera.position.toArray(), target: orbit.target.toArray() };
+  renderBookmarkButtons();
+  showToast(`Saved ${String.fromCharCode(65 + slotIdx)}`, "success");
+}
+
+function loadCameraBookmark(slotIdx) {
+  const bm = state.bookmarks[slotIdx];
+  if (!bm) return showToast(`Bookmark ${String.fromCharCode(65 + slotIdx)}: ${translate(state.lang, "emptySlot")}`, "info");
+  startCameraTween(new THREE.Vector3(...bm.pos), new THREE.Vector3(...bm.target));
+}
+
+function toggleQuadView() {
+  state.quadView = !state.quadView;
+  document.getElementById("quadOverlay").classList.toggle("hidden", !state.quadView);
+  document.getElementById("btnQuadView").classList.toggle("active", state.quadView);
+  axisCanvas.classList.toggle("hidden", state.quadView);
+  transformControls.enabled = !state.quadView;
+  transformHelper.visible = !state.quadView && Boolean(state.selectedObject);
+  if (!state.quadView) {
+    renderer.setScissorTest(false);
+    resizeViewport();
+  }
+}
+
+function applyLightingPreset(name) {
+  state.lighting = name;
+  const presets = {
+    studio: { hemi: [0xf3f7ff, 0x262933, 0.65], key: [0xfff6ea, 2.1, [2.4, 3.6, 2.8]], fill: [0xbcd6ff, 0.9], rim: [0x7fb4ff, 1.45], env: 0.55 },
+    daylight: { hemi: [0xffffff, 0x45526c, 0.95], key: [0xfffdf7, 2.6, [3.0, 4.2, 3.0]], fill: [0xcfe6ff, 1.25], rim: [0xe6f2ff, 1.1], env: 0.75 },
+    dramatic: { hemi: [0x90a8d8, 0x11131a, 0.3], key: [0xffeed8, 2.7, [2.8, 3.4, 1.5]], fill: [0x3d5c94, 0.45], rim: [0x58b8ff, 3.1], env: 0.3 },
+    sunset: { hemi: [0xffcfb0, 0x2c2238, 0.6], key: [0xff9e5e, 2.5, [3.2, 2.2, 2.4]], fill: [0x93a8ff, 0.8], rim: [0xffcb82, 2.0], env: 0.45 },
+  };
+  const p = presets[name] || presets.studio;
+  hemiLight.color.setHex(p.hemi[0]);
+  hemiLight.groundColor.setHex(p.hemi[1]);
+  hemiLight.intensity = p.hemi[2];
+  keyLight.color.setHex(p.key[0]);
+  keyLight.intensity = p.key[1];
+  keyLight.position.set(...p.key[2]);
+  fillLight.color.setHex(p.fill[0]);
+  fillLight.intensity = p.fill[1];
+  rimLight.color.setHex(p.rim[0]);
+  rimLight.intensity = p.rim[1];
+  scene.environmentIntensity = p.env;
+
+  document.getElementById("worldAmbient").value = p.hemi[2];
+  document.getElementById("valWorldAmbient").textContent = p.hemi[2].toFixed(2);
+  document.getElementById("worldSun").value = p.key[1];
+  document.getElementById("valWorldSun").textContent = p.key[1].toFixed(2);
+  document.getElementById("worldEnvInt").value = p.env;
+  document.getElementById("valEnvInt").textContent = p.env.toFixed(2);
+
+  document.querySelectorAll("#lightingGroup .chip").forEach((c) => c.classList.toggle("active", c.dataset.light === name));
+  refreshEngineAndCodeIfVisible();
+}
+
+function setEcoMode(enabled) {
+  state.ecoMode = enabled;
+  renderer.setPixelRatio(enabled ? 1 : Math.min(window.devicePixelRatio, 2));
+  const wantShadows = document.getElementById("worldShadows").checked;
+  renderer.shadowMap.enabled = !enabled && wantShadows;
+  shadowCatcher.visible = renderer.shadowMap.enabled;
+  hudEcoBadge.classList.toggle("hidden", !enabled);
+  resizeViewport();
+  showToast(enabled ? "Eco Mode ON (1x, Shadows OFF)" : "Eco Mode OFF (High Quality)");
+}
+
+function applyCameraPreset(presetName, instant = false) {
+  state.cameraPreset = presetName;
+  const presets = {
+    hero: { pos: [1.25, 1.32, 2.75], target: [0, 0.96, 0] },
+    front: { pos: [0, 1.12, 3.1], target: [0, 0.96, 0] },
+    left: { pos: [-3.1, 1.12, 0], target: [0, 0.96, 0] },
+    right: { pos: [3.1, 1.12, 0], target: [0, 0.96, 0] },
+    top: { pos: [0, 4.4, 0.01], target: [0, 0.96, 0] },
+    back: { pos: [0, 1.15, -3.1], target: [0, 0.96, 0] },
+    portrait: { pos: [0.22, 1.56, 1.25], target: [0, 1.44, 0] },
+  };
+  const p = presets[presetName] || presets.hero;
+  const posVec = new THREE.Vector3(...p.pos);
+  const tgtVec = new THREE.Vector3(...p.target);
+
+  if (instant) {
+    cameraTween.active = false;
+    camera.position.copy(posVec);
+    orbit.target.copy(tgtVec);
+    orbit.update();
+  } else {
+    startCameraTween(posVec, tgtVec);
+  }
+
+  document.querySelectorAll("#cameraGroup .seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.cam === presetName));
+  updateHudText();
+}
+
+function updateHudText() {
+  const modeLabel = {
+    pbr: "Material PBR",
+    toon: "Anime Toon",
+    clay: "Clay Matte",
+    matcap: `MatCap (${state.matcapPreset})`,
+    normal: "Normal Map",
+    uv: "UV Checker",
+    wireframe: "Wireframe",
+  }[state.shading];
+  const camLabel = {
+    hero: "Hero 3/4",
+    front: "Front",
+    left: "Left",
+    right: "Right",
+    top: "Top",
+    back: "Back",
+    portrait: "Close-Up",
+  }[state.cameraPreset];
+  hudActiveMode.textContent = `${modeLabel} • ${camLabel}`;
+}
+
+// ==================== 360° TURNTABLE VIDEO RECORDER ====================
+const recState = { active: false, recorder: null, stream: null, chunks: [], elapsed: 0, duration: 6.0, startRotY: 0, prevHelpers: null };
+
+function toggleTurntableRecording() {
+  if (recState.active) return stopTurntableRecording();
+  if (typeof MediaRecorder === "undefined" || typeof canvas.captureStream !== "function") {
+    return showToast("MediaRecorder unsupported in this browser", "error");
+  }
+  const target = heroCharacterObject || state.selectedObject;
+  if (!target) return showToast("No model to record", "error");
+
+  const mimeType = MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
+    ? "video/webm;codecs=vp9"
+    : MediaRecorder.isTypeSupported("video/webm") ? "video/webm" : "";
+  if (!mimeType) return showToast("video/webm codec unavailable", "error");
+
+  recState.prevHelpers = { boundsVis: exactBoundsBox.visible, gizmoVis: transformHelper.visible };
+  exactBoundsBox.visible = false;
+  transformHelper.visible = false;
+  state.turntable = false;
+  document.getElementById("turntableToggle").checked = false;
+
+  recState.chunks = [];
+  recState.elapsed = 0;
+  recState.startRotY = target.rotation.y;
+  recState.active = true;
+
+  const stream = canvas.captureStream(30);
+  recState.stream = stream;
+  const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 6_000_000 });
+  recorder.ondataavailable = (e) => { if (e.data?.size > 0) recState.chunks.push(e.data); };
+  recorder.onstop = () => {
+    const blob = new Blob(recState.chunks, { type: "video/webm" });
+    if (blob.size > 0) {
+      downloadBlob(blob, `adventurer_mage_turntable_360_${Date.now()}.webm`);
+      showToast("Saved turntable .webm!", "success");
+    }
+    recState.chunks = [];
+    if (recState.stream) {
+      recState.stream.getTracks().forEach((track) => track.stop());
+      recState.stream = null;
+    }
+  };
+
+  recState.recorder = recorder;
+  recorder.start();
+  document.getElementById("recBanner").classList.remove("hidden");
+  document.getElementById("recordBtn").classList.add("recording");
+  document.getElementById("recordBtn").textContent = translate(state.lang, "btn.stop");
+}
+
+function stopTurntableRecording() {
+  if (!recState.active) return;
+  recState.active = false;
+  const target = heroCharacterObject || state.selectedObject;
+  if (target) target.rotation.y = recState.startRotY;
+
+  if (recState.prevHelpers) {
+    exactBoundsBox.visible = recState.prevHelpers.boundsVis;
+    transformHelper.visible = recState.prevHelpers.gizmoVis;
+    recState.prevHelpers = null;
+  }
+  if (recState.recorder && recState.recorder.state !== "inactive") {
+    recState.recorder.stop();
+  } else if (recState.stream) {
+    recState.stream.getTracks().forEach((track) => track.stop());
+    recState.stream = null;
+  }
+  recState.recorder = null;
+
+  document.getElementById("recBanner").classList.add("hidden");
+  document.getElementById("recordBtn").classList.remove("recording");
+  document.getElementById("recordBtn").textContent = "Rec 360°";
+}
+
+// ==================== CAPTURE & PROJECT SAVE/LOAD ====================
+function getExportRenderContext() {
+  return { renderer, scene, camera, canvas, exactBoundsBox, transformHelper, sceneObjects: state.sceneObjects };
+}
+
+function triggerPngCapture() {
+  const preset = document.getElementById("exportPreset").value;
+  let targetW = canvas.clientWidth;
+  let targetH = canvas.clientHeight;
+  if (preset !== "viewport") {
+    const [w, h] = preset.split("x").map(Number);
+    targetW = w;
+    targetH = h;
+  }
+  const filename = `adventurer_mage_${state.shading}_${state.cameraPreset}_${targetW}x${targetH}.png`;
+  return captureCanvasPng(getExportRenderContext(), targetW, targetH, filename).then(() => {
+    if (state.quadView) resizeViewport();
+  });
+}
+
+async function triggerTurnaroundPack() {
+  const prevPreset = state.cameraPreset;
+  const prevTurntable = state.turntable;
+  const prevRotY = heroCharacterObject ? heroCharacterObject.rotation.y : 0;
+  state.turntable = false;
+  if (heroCharacterObject) heroCharacterObject.rotation.y = 0;
+
+  const views = ["hero", "front", "left", "back"];
+  showToast("Generating 4-View Turnaround Pack...");
+  for (const view of views) {
+    applyCameraPreset(view, true);
+    await new Promise((r) => setTimeout(r, 80));
+    await captureCanvasPng(getExportRenderContext(), 1920, 1080, `adventurer_mage_turnaround_${view}_1920x1080.png`);
+  }
+  if (heroCharacterObject) heroCharacterObject.rotation.y = prevRotY;
+  state.turntable = prevTurntable;
+  applyCameraPreset(prevPreset, true);
+  if (state.quadView) resizeViewport();
+  showToast("4-View Turnaround Pack downloaded!", "success");
+}
+
+function triggerModelSheet() {
+  scheduleHeavyTask("Rendering 4-in-1 Model Sheet (1920×1080)...", async () => {
+    const prevTurntable = state.turntable;
+    const prevRotY = heroCharacterObject ? heroCharacterObject.rotation.y : 0;
+    state.turntable = false;
+    if (heroCharacterObject) heroCharacterObject.rotation.y = 0;
+
+    await renderFourInOneModelSheet(
+      getExportRenderContext(),
+      applyCameraPreset,
+      setShadingMode,
+      state.cameraPreset,
+      state.shading
+    );
+
+    if (heroCharacterObject) heroCharacterObject.rotation.y = prevRotY;
+    state.turntable = prevTurntable;
+    if (state.quadView) resizeViewport();
+    showToast("Saved 4-in-1 Model Sheet PNG!", "success");
+  });
+}
+
+function saveStudioSetupJSON() {
+  const payload = {
+    version: "3.1",
+    activeCharacterFile: state.activeCharacterFile,
+    shading: state.shading,
+    matcapPreset: state.matcapPreset,
+    lighting: state.lighting,
+    exposure: renderer.toneMappingExposure,
+    envIntensity: scene.environmentIntensity,
+    background: "#" + scene.background.getHexString(),
+    ambientIntensity: hemiLight.intensity,
+    sunIntensity: keyLight.intensity,
+    pedestalVisible: pedestalGroup.visible,
+    gridVisible: gridHelper.visible,
+    showBounds: state.showBounds,
+    showRuler: state.showRuler,
+    wireOverlay: state.wireOverlay,
+    worldShadows: document.getElementById("worldShadows").checked,
+    bookmarks: state.bookmarks,
+    uiTheme: state.uiTheme,
+    camera: { pos: camera.position.toArray(), target: orbit.target.toArray() },
+    objects: state.sceneObjects
+      .filter((o) => o.userData.isHeroCharacter || o.userData.isPedestal || o.userData.primitiveType === "pointlight" || ["cube", "sphere", "cylinder", "plane", "torus"].includes(o.userData.primitiveType))
+      .map((obj) => {
+        const entry = {
+          name: obj.name,
+          kind: obj.userData.primitiveType,
+          position: obj.position.toArray(),
+          rotation: [obj.rotation.x, obj.rotation.y, obj.rotation.z],
+          scale: obj.scale.toArray(),
+          visible: obj.visible,
+        };
+        if (obj.isPointLight) entry.light = { color: "#" + obj.color.getHexString(), intensity: obj.intensity };
+        return entry;
+      }),
+  };
+  downloadBlob(new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }), "animax-studio-setup.json");
+  showToast("Saved studio setup (.json)", "success");
+}
+
+function loadStudioSetupJSON(file) {
+  const reader = new FileReader();
+  reader.onload = (e) => {
+    try {
+      const data = JSON.parse(e.target.result);
+      if (data.background) {
+        scene.background.set(data.background);
+        document.getElementById("worldBg").value = data.background;
+      }
+      if (data.lighting) applyLightingPreset(data.lighting);
+      if (data.matcapPreset) state.matcapPreset = data.matcapPreset;
+      if (typeof data.exposure === "number") {
+        renderer.toneMappingExposure = data.exposure;
+        document.getElementById("worldExposure").value = data.exposure;
+        document.getElementById("valExposure").textContent = data.exposure.toFixed(2);
+      }
+      if (typeof data.envIntensity === "number") {
+        scene.environmentIntensity = data.envIntensity;
+        document.getElementById("worldEnvInt").value = data.envIntensity;
+        document.getElementById("valEnvInt").textContent = data.envIntensity.toFixed(2);
+      }
+      if (typeof data.ambientIntensity === "number") {
+        hemiLight.intensity = data.ambientIntensity;
+        document.getElementById("worldAmbient").value = data.ambientIntensity;
+        document.getElementById("valWorldAmbient").textContent = data.ambientIntensity.toFixed(2);
+      }
+      if (typeof data.sunIntensity === "number") {
+        keyLight.intensity = data.sunIntensity;
+        document.getElementById("worldSun").value = data.sunIntensity;
+        document.getElementById("valWorldSun").textContent = data.sunIntensity.toFixed(2);
+      }
+      if (typeof data.pedestalVisible === "boolean") {
+        pedestalGroup.visible = data.pedestalVisible;
+        document.getElementById("pedestalToggle").checked = data.pedestalVisible;
+      }
+      if (typeof data.gridVisible === "boolean") {
+        gridHelper.visible = data.gridVisible;
+        axesHelper.visible = data.gridVisible;
+        document.getElementById("gridToggle").checked = data.gridVisible;
+      }
+      if (typeof data.showBounds === "boolean") setToggleState("showBounds", "boundsToggle", "btnBounds", data.showBounds, refreshSelectionHelpers);
+      if (typeof data.showRuler === "boolean") setToggleState("showRuler", "rulerToggle", "btnRuler", data.showRuler, (v) => { scaleRulerGroup.visible = v; });
+      if (typeof data.wireOverlay === "boolean") {
+        state.wireOverlay = data.wireOverlay;
+        document.getElementById("wireOverlayToggle").checked = data.wireOverlay;
+      }
+      if (typeof data.worldShadows === "boolean") {
+        document.getElementById("worldShadows").checked = data.worldShadows;
+        renderer.shadowMap.enabled = !state.ecoMode && data.worldShadows;
+        shadowCatcher.visible = renderer.shadowMap.enabled;
+      }
+      if (Array.isArray(data.bookmarks) && data.bookmarks.length === 4) {
+        state.bookmarks = data.bookmarks;
+        renderBookmarkButtons();
+      }
+      if (data.shading) setShadingMode(data.shading);
+      if (data.uiTheme) {
+        state.uiTheme = { ...state.uiTheme, ...data.uiTheme };
+        applyUiTheme(state.uiTheme);
+        syncThemeModalInputs();
+      }
+      if (data.camera?.pos && data.camera?.target) startCameraTween(new THREE.Vector3(...data.camera.pos), new THREE.Vector3(...data.camera.target));
+
+      state.sceneObjects.filter((o) => !o.userData.isHeroCharacter && !o.userData.isPedestal).forEach((o) => scene.remove(o));
+      state.sceneObjects = state.sceneObjects.filter((o) => o.userData.isHeroCharacter || o.userData.isPedestal);
+
+      (data.objects || []).forEach((item) => {
+        let target = null;
+        if (item.kind === "hero") target = heroCharacterObject;
+        else if (item.kind === "pedestal") target = pedestalGroup;
+        else if (item.kind) target = createPrimitive(item.kind, item.name, true);
+        if (!target) return;
+        target.name = item.name;
+        target.position.fromArray(item.position);
+        target.rotation.set(...item.rotation);
+        target.scale.fromArray(item.scale);
+        target.visible = item.visible !== false;
+        if (item.light && target.isPointLight) {
+          target.color.set(item.light.color);
+          target.intensity = item.light.intensity;
+        }
+      });
+      recomputeCachedSceneStats();
+      renderOutliner();
+      syncInspectorAll();
+      refreshEngineAndCodeIfVisible();
+      showToast("Loaded studio setup!", "success");
+    } catch (err) {
+      showToast(`Invalid JSON: ${err.message}`, "error");
+    }
+  };
+  reader.readAsText(file);
+}
+
+// ==================== 2D REFERENCE OVERLAY & DRAG-DROP ====================
+function loadReferenceImage(file) {
+  if (!file || !file.type.startsWith("image/")) return showToast("Choose PNG / JPG / WebP image", "error");
+  if (state.refObjectUrl) URL.revokeObjectURL(state.refObjectUrl);
+  state.refObjectUrl = URL.createObjectURL(file);
+  refOverlayImg.src = state.refObjectUrl;
+  refOverlayImg.style.opacity = document.getElementById("refOpacity").value;
+  refOverlayImg.classList.remove("hidden");
+  showToast(`Reference loaded: ${file.name}`, "success");
+}
+
+function clearReferenceImage() {
+  if (state.refObjectUrl) {
+    URL.revokeObjectURL(state.refObjectUrl);
+    state.refObjectUrl = null;
+  }
+  refOverlayImg.src = "";
+  refOverlayImg.classList.add("hidden");
+}
+
+let dragCounter = 0;
+const dropZoneBanner = document.getElementById("dropZoneBanner");
+
+viewportWrap.addEventListener("dragenter", (e) => {
+  e.preventDefault();
+  dragCounter += 1;
+  dropZoneBanner.classList.remove("hidden");
+});
+viewportWrap.addEventListener("dragover", (e) => e.preventDefault());
+viewportWrap.addEventListener("dragleave", () => {
+  dragCounter = Math.max(0, dragCounter - 1);
+  if (dragCounter === 0) dropZoneBanner.classList.add("hidden");
+});
+viewportWrap.addEventListener("drop", (e) => {
+  e.preventDefault();
+  dragCounter = 0;
+  dropZoneBanner.classList.add("hidden");
+  const file = e.dataTransfer?.files?.[0];
+  if (!file) return;
+  const ext = file.name.split(".").pop().toLowerCase();
+  if (ext === "hdr" || ext === "exr") loadCustomHdri(file);
+  else if (file.type.startsWith("image/")) loadReferenceImage(file);
+  else handleDisk3DImport(file);
+});
+
+// ==================== RESIZABLE INSPECTOR DIVIDER ====================
+const inspectorSidebar = document.getElementById("inspectorSidebar");
+const inspectorResizer = document.getElementById("inspectorResizer");
+let isResizingInspector = false;
+
+inspectorResizer.addEventListener("pointerdown", (e) => {
+  isResizingInspector = true;
+  inspectorResizer.classList.add("dragging");
+  inspectorResizer.setPointerCapture(e.pointerId);
+});
+
+window.addEventListener("pointermove", (e) => {
+  if (!isResizingInspector) return;
+  const newWidth = Math.min(520, Math.max(260, window.innerWidth - e.clientX));
+  inspectorSidebar.style.width = `${newWidth}px`;
+  resizeViewport();
+});
+
+window.addEventListener("pointerup", () => {
+  if (!isResizingInspector) return;
+  isResizingInspector = false;
+  inspectorResizer.classList.remove("dragging");
+});
+
+// ==================== VIEWPORT PICKING ====================
+let pointerDownPos = { x: 0, y: 0 };
+const raycaster = new THREE.Raycaster();
+const pointer = new THREE.Vector2();
+
+canvas.addEventListener("pointerdown", (e) => { pointerDownPos = { x: e.clientX, y: e.clientY }; });
+
+canvas.addEventListener("pointerup", (e) => {
+  if (e.button !== 0 || state.quadView) return;
+  const dist = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
+  if (dist > 5 || transformControls.dragging || performance.now() - lastGizmoDragEnd < 150) return;
+
+  const rect = canvas.getBoundingClientRect();
+  pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+  pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+  raycaster.setFromCamera(pointer, camera);
+
+  if (state.mode === "edit") {
+    const hits = raycaster.intersectObjects(state.vertexHandles, false);
+    if (hits.length > 0) selectVertexHandle(hits[0].object);
+    return;
+  }
+
+  const pickables = [];
+  state.sceneObjects.forEach((obj) => {
+    if (!obj.visible) return;
+    if (obj.isPointLight && obj.children[0]) {
+      pickables.push(obj.children[0]);
+    } else {
+      obj.traverse((child) => {
+        if (child.isMesh && !child.userData.isWireOverlay && !child.userData.isVertexHandle) pickables.push(child);
+      });
+    }
+  });
+
+  const hits = raycaster.intersectObjects(pickables, false);
+  if (hits.length === 0) return selectObject(null);
+
+  let cur = hits[0].object;
+  while (cur && !cur.userData.isSceneObject) cur = cur.parent;
+  if (cur) selectObject(cur);
+});
+
+// ==================== UI EVENT BINDINGS ====================
+document.querySelectorAll(".dropdown .menu-trigger").forEach((btn) => {
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const parent = btn.closest(".dropdown");
+    const wasOpen = parent.classList.contains("open");
+    document.querySelectorAll(".dropdown").forEach((d) => d.classList.remove("open"));
+    if (!wasOpen) parent.classList.add("open");
+  });
+});
+window.addEventListener("click", () => {
+  document.querySelectorAll(".dropdown").forEach((d) => d.classList.remove("open"));
+});
+
+const helpModal = document.getElementById("helpModal");
+function openHelpModal() { helpModal.classList.remove("hidden"); }
+
+const themeModal = document.getElementById("themeModal");
+function syncThemeModalInputs() {
+  const { preset, accent, panel, bg, density } = state.uiTheme;
+  document.querySelectorAll("#themePresetGrid .chip").forEach((c) => {
+    c.classList.toggle("active", c.dataset.theme === preset);
+  });
+  document.getElementById("themeAccentPicker").value = accent;
+  document.getElementById("themePanelPicker").value = panel;
+  document.getElementById("themeBgPicker").value = bg;
+  document.getElementById("themeDensitySelect").value = String(density || "12");
+}
+function openThemeModal() {
+  syncThemeModalInputs();
+  themeModal.classList.remove("hidden");
+}
+
+document.querySelectorAll("[data-action]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const act = btn.dataset.action;
+    if (act === "load-pbr") loadHeroCharacter("adventurer_character_3d.glb");
+    else if (act === "load-geo") loadHeroCharacter("adventurer_character_3d (1).glb");
+    else if (act === "import-3d") document.getElementById("fileImport3d").click();
+    else if (act === "load-hdri") document.getElementById("fileLoadHdri").click();
+    else if (act === "load-ref") document.getElementById("fileLoadRef").click();
+    else if (act.startsWith("export-")) runMultiFormatExport(act.replace("export-", ""), document.getElementById("exportScopeSelect").value);
+    else if (act === "save-json") saveStudioSetupJSON();
+    else if (act === "load-json") document.getElementById("fileLoadJson").click();
+    else if (act === "render-png") triggerPngCapture().then(() => showToast("PNG Snapshot saved!", "success"));
+    else if (act === "model-sheet") triggerModelSheet();
+    else if (act === "render-pack") triggerTurnaroundPack();
+    else if (act === "record-turntable") toggleTurntableRecording();
+    else if (act === "frame-selected") frameSelectedObject();
+    else if (act === "quad-view") toggleQuadView();
+    else if (act === "open-help") openHelpModal();
+  });
+});
+
+document.querySelectorAll("[data-add]").forEach((btn) => btn.addEventListener("click", () => createPrimitive(btn.dataset.add)));
+document.querySelectorAll("[data-cam-menu]").forEach((btn) => btn.addEventListener("click", () => applyCameraPreset(btn.dataset.camMenu)));
+
+const fileImportInput = document.getElementById("fileImport3d");
+fileImportInput.accept = SUPPORTED_IMPORT_ACCEPT;
+fileImportInput.addEventListener("change", (e) => { if (e.target.files[0]) handleDisk3DImport(e.target.files[0]); e.target.value = ""; });
+document.getElementById("fileLoadJson").addEventListener("change", (e) => { if (e.target.files[0]) loadStudioSetupJSON(e.target.files[0]); e.target.value = ""; });
+document.getElementById("fileLoadRef").addEventListener("change", (e) => { if (e.target.files[0]) loadReferenceImage(e.target.files[0]); e.target.value = ""; });
+document.getElementById("fileLoadHdri").addEventListener("change", (e) => { if (e.target.files[0]) loadCustomHdri(e.target.files[0]); e.target.value = ""; });
+
+document.getElementById("langSelect").addEventListener("change", (e) => {
+  state.lang = e.target.value;
+  applyDomTranslations(state.lang);
+  renderBookmarkButtons();
+  syncInspectorAll();
+});
+
+document.getElementById("shadingGroup").addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-shading]");
+  if (btn) setShadingMode(btn.dataset.shading);
+});
+document.getElementById("cameraGroup").addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-cam]");
+  if (btn) applyCameraPreset(btn.dataset.cam);
+});
+
+document.getElementById("ecoModeToggle").addEventListener("change", (e) => setEcoMode(e.target.checked));
+document.getElementById("captureBtn").addEventListener("click", () => triggerPngCapture().then(() => showToast("PNG Snapshot saved!", "success")));
+document.getElementById("sheetBtn").addEventListener("click", triggerModelSheet);
+document.getElementById("recordBtn").addEventListener("click", toggleTurntableRecording);
+document.getElementById("btnStopRec").addEventListener("click", stopTurntableRecording);
+document.getElementById("helpBtn").addEventListener("click", openHelpModal);
+document.getElementById("helpModalClose").addEventListener("click", () => helpModal.classList.add("hidden"));
+helpModal.querySelector(".modal-backdrop").addEventListener("click", () => helpModal.classList.add("hidden"));
+
+document.getElementById("themeBtn").addEventListener("click", openThemeModal);
+document.getElementById("themeModalClose").addEventListener("click", () => themeModal.classList.add("hidden"));
+themeModal.querySelector(".modal-backdrop").addEventListener("click", () => themeModal.classList.add("hidden"));
+document.getElementById("themePresetGrid").addEventListener("click", (e) => {
+  const chip = e.target.closest("[data-theme]");
+  if (!chip) return;
+  const presetKey = chip.dataset.theme;
+  const p = THEME_PRESETS[presetKey] || THEME_PRESETS.blender;
+  state.uiTheme = { ...state.uiTheme, preset: presetKey, accent: p.accent, panel: p.panel, bg: p.bg };
+  applyUiTheme(state.uiTheme);
+  syncThemeModalInputs();
+});
+document.getElementById("themeAccentPicker").addEventListener("input", (e) => {
+  state.uiTheme.accent = e.target.value;
+  applyUiTheme(state.uiTheme);
+});
+document.getElementById("themePanelPicker").addEventListener("input", (e) => {
+  state.uiTheme.panel = e.target.value;
+  applyUiTheme(state.uiTheme);
+});
+document.getElementById("themeBgPicker").addEventListener("input", (e) => {
+  state.uiTheme.bg = e.target.value;
+  applyUiTheme(state.uiTheme);
+});
+document.getElementById("themeDensitySelect").addEventListener("change", (e) => {
+  state.uiTheme.density = e.target.value;
+  applyUiTheme(state.uiTheme);
+});
+document.getElementById("btnResetTheme").addEventListener("click", () => {
+  const def = THEME_PRESETS.blender;
+  state.uiTheme = { preset: "blender", accent: def.accent, panel: def.panel, bg: def.bg, density: "12" };
+  applyUiTheme(state.uiTheme);
+  syncThemeModalInputs();
+  showToast("UI Theme reset to default", "info");
+});
+
+document.getElementById("toggleSidebarBtn").addEventListener("click", () => inspectorSidebar.classList.toggle("open"));
+
+function setTransformTool(tool) {
+  transformControls.setMode(tool);
+  document.querySelectorAll("[data-tool]").forEach((b) => b.classList.toggle("active", b.dataset.tool === tool));
+}
+document.querySelectorAll("[data-tool]").forEach((btn) => btn.addEventListener("click", () => setTransformTool(btn.dataset.tool)));
+document.getElementById("btnModeToggle").addEventListener("click", toggleEditMode);
+document.getElementById("btnExitEdit").addEventListener("click", exitEditMode);
+document.getElementById("btnFrame").addEventListener("click", frameSelectedObject);
+document.getElementById("btnQuadView").addEventListener("click", toggleQuadView);
+
+document.getElementById("btnSnap").addEventListener("click", (e) => {
+  state.snapEnabled = !state.snapEnabled;
+  transformControls.setTranslationSnap(state.snapEnabled ? 0.25 : null);
+  transformControls.setRotationSnap(state.snapEnabled ? THREE.MathUtils.degToRad(15) : null);
+  e.currentTarget.classList.toggle("active", state.snapEnabled);
+  showToast(`Snap to Grid: ${state.snapEnabled ? "ON" : "OFF"}`);
+});
+
+document.getElementById("btnRuler").addEventListener("click", () => setToggleState("showRuler", "rulerToggle", "btnRuler", !state.showRuler, (v) => { scaleRulerGroup.visible = v; }));
+document.getElementById("rulerToggle").addEventListener("change", (e) => setToggleState("showRuler", "rulerToggle", "btnRuler", e.target.checked, (v) => { scaleRulerGroup.visible = v; }));
+document.getElementById("btnBounds").addEventListener("click", () => setToggleState("showBounds", "boundsToggle", "btnBounds", !state.showBounds, refreshSelectionHelpers));
+document.getElementById("boundsToggle").addEventListener("change", (e) => setToggleState("showBounds", "boundsToggle", "btnBounds", e.target.checked, refreshSelectionHelpers));
+
+document.getElementById("btnDuplicate").addEventListener("click", duplicateSelectedObject);
+document.getElementById("btnDelete").addEventListener("click", deleteSelectedObject);
+document.getElementById("btnUndo").addEventListener("click", undo);
+document.getElementById("btnRedo").addEventListener("click", redo);
+
+document.querySelectorAll(".tab-btn").forEach((tab) => {
+  tab.addEventListener("click", () => {
+    document.querySelectorAll(".tab-btn").forEach((tBtn) => tBtn.classList.toggle("active", tBtn === tab));
+    document.querySelectorAll(".tab-panel").forEach((p) => p.classList.add("hidden"));
+    document.getElementById(`tab-${tab.dataset.tab}`).classList.remove("hidden");
+    if (tab.dataset.tab === "code") {
+      refreshEngineAudit();
+      refreshCodeBridge();
+    }
+  });
+});
+
+document.getElementById("btnDecimateLod").addEventListener("click", decimateSelectedLod);
+document.getElementById("btnRestoreLod").addEventListener("click", restoreOriginalLod);
+document.getElementById("engineProfileSelect").addEventListener("change", refreshEngineAudit);
+document.getElementById("btnRunEngineExport").addEventListener("click", () => {
+  runMultiFormatExport(document.getElementById("exportFormatSelect").value, document.getElementById("exportScopeSelect").value);
+});
+
+document.getElementById("matcapGroup").addEventListener("click", (e) => {
+  const chip = e.target.closest("[data-matcap]");
+  if (!chip) return;
+  state.matcapPreset = chip.dataset.matcap;
+  document.querySelectorAll("#matcapGroup .chip").forEach((c) => c.classList.toggle("active", c === chip));
+  setShadingMode("matcap");
+});
+
+document.getElementById("animSelect").addEventListener("change", (e) => selectAnimationClip(Number(e.target.value), state.animPlaying));
+document.getElementById("btnAnimPlay").addEventListener("click", () => {
+  if (!state.animAction) return;
+  state.animPlaying = !state.animPlaying;
+  state.animAction.paused = !state.animPlaying;
+});
+document.getElementById("btnAnimReset").addEventListener("click", () => {
+  if (!state.animAction) return;
+  state.animAction.time = 0;
+  state.animAction.paused = true;
+  state.animPlaying = false;
+  state.animMixer?.update(0);
+  document.getElementById("animScrub").value = "0";
+  document.getElementById("valAnimTime").textContent = "0.00s";
+});
+document.getElementById("animScrub").addEventListener("input", (e) => {
+  if (!state.animAction || !state.animMixer) return;
+  state.animPlaying = false;
+  state.animAction.paused = true;
+  state.animAction.time = Number(e.target.value);
+  state.animMixer.update(0);
+  document.getElementById("valAnimTime").textContent = `${Number(e.target.value).toFixed(2)}s`;
+});
+
+document.getElementById("btnLoadHdri").addEventListener("click", () => document.getElementById("fileLoadHdri").click());
+document.getElementById("btnResetHdri").addEventListener("click", resetEnvironmentToDefault);
+
+document.getElementById("codeEngineSelect").addEventListener("change", refreshCodeBridge);
+document.getElementById("btnCopyCode").addEventListener("click", async () => {
+  const code = document.getElementById("codePreviewBox").textContent;
+  try {
+    await navigator.clipboard.writeText(code);
+    showToast("Code copied!", "success");
+  } catch {
+    showToast("Copy manually from the code box", "info");
+  }
+});
+document.getElementById("btnDownloadCode").addEventListener("click", () => {
+  const key = document.getElementById("codeEngineSelect").value;
+  const meta = ENGINE_META[key] || ENGINE_META["three-js"];
+  const code = document.getElementById("codePreviewBox").textContent;
+  downloadBlob(new Blob([code], { type: "text/plain;charset=utf-8" }), `adventurer_mage_${key}${meta.ext}`);
+  showToast(`Downloaded adventurer_mage_${key}${meta.ext}`, "success");
+});
+
+document.getElementById("bookmarkGrid").addEventListener("click", (e) => {
+  const saveBtn = e.target.closest(".bm-save");
+  if (saveBtn) return saveCameraBookmark(Number(saveBtn.dataset.slot));
+  const loadBtn = e.target.closest(".bm-load");
+  if (loadBtn) loadCameraBookmark(Number(loadBtn.dataset.slot));
+});
+
+["Pos", "Rot", "Scl"].forEach((prop) => {
+  ["X", "Y", "Z"].forEach((axis) => {
+    document.getElementById(`inp${prop}${axis}`).addEventListener("input", (e) => {
+      const obj = state.selectedObject;
+      if (!obj) return;
+      const val = parseFloat(e.target.value);
+      if (Number.isNaN(val)) return;
+      const key = axis.toLowerCase();
+      if (prop === "Pos") obj.position[key] = val;
+      else if (prop === "Rot") obj.rotation[key] = THREE.MathUtils.degToRad(val);
+      else if (prop === "Scl") obj.scale[key] = Math.max(0.01, val);
+      refreshSelectionHelpers();
+    });
+  });
+});
+
+document.getElementById("btnResetTransform").addEventListener("click", () => {
+  const obj = state.selectedObject;
+  if (!obj) return;
+  const before = captureTransform(obj);
+  obj.position.set(0, 0, 0);
+  obj.rotation.set(0, 0, 0);
+  obj.scale.set(1, 1, 1);
+  if (obj.userData.isHeroCharacter) snapObjectToFloor(obj);
+  pushUndo({ type: "transform", object: obj, before, after: captureTransform(obj) });
+  refreshSelectionHelpers();
+  syncTransformInputs();
+  refreshEngineAndCodeIfVisible();
+});
+
+document.getElementById("btnSnapFloor").addEventListener("click", () => {
+  const obj = state.selectedObject;
+  if (!obj) return;
+  const before = captureTransform(obj);
+  snapObjectToFloor(obj);
+  pushUndo({ type: "transform", object: obj, before, after: captureTransform(obj) });
+  refreshSelectionHelpers();
+  syncTransformInputs();
+  refreshEngineAndCodeIfVisible();
+  showToast("Snapped to floor");
+});
+
+function updateSelectedMeshesMaterial(fn) {
+  const obj = state.selectedObject;
+  if (!obj) return;
+  obj.traverse((child) => {
+    if (child.isMesh && !child.userData.isWireOverlay && !child.userData.isLightProxy) {
+      const mat = child.userData.originalMaterial || child.material;
+      if (mat) fn(mat);
+    }
+  });
+}
+
+document.getElementById("matColor").addEventListener("input", (e) => updateSelectedMeshesMaterial((m) => m.color?.set(e.target.value)));
+document.getElementById("matRoughness").addEventListener("input", (e) => {
+  const v = parseFloat(e.target.value);
+  document.getElementById("valRoughness").textContent = v.toFixed(2);
+  updateSelectedMeshesMaterial((m) => { if ("roughness" in m) m.roughness = v; });
+});
+document.getElementById("matMetalness").addEventListener("input", (e) => {
+  const v = parseFloat(e.target.value);
+  document.getElementById("valMetalness").textContent = v.toFixed(2);
+  updateSelectedMeshesMaterial((m) => { if ("metalness" in m) m.metalness = v; });
+});
+document.getElementById("matEmissive").addEventListener("input", (e) => updateSelectedMeshesMaterial((m) => m.emissive?.set(e.target.value)));
+document.getElementById("matEmissiveInt").addEventListener("input", (e) => {
+  const v = parseFloat(e.target.value);
+  document.getElementById("valEmissiveInt").textContent = v.toFixed(2);
+  updateSelectedMeshesMaterial((m) => { if ("emissiveIntensity" in m) m.emissiveIntensity = v; });
+});
+document.getElementById("matOpacity").addEventListener("input", (e) => {
+  const v = parseFloat(e.target.value);
+  document.getElementById("valOpacity").textContent = v.toFixed(2);
+  updateSelectedMeshesMaterial((m) => { m.opacity = v; m.transparent = v < 1; m.needsUpdate = true; });
+});
+document.getElementById("matFlat").addEventListener("change", (e) => updateSelectedMeshesMaterial((m) => { m.flatShading = e.target.checked; m.needsUpdate = true; }));
+document.getElementById("wireOverlayToggle").addEventListener("change", (e) => {
+  state.wireOverlay = e.target.checked;
+  state.sceneObjects.forEach(applyShadingToObject);
+});
+
+document.getElementById("lightColor").addEventListener("input", (e) => { if (state.selectedObject?.isPointLight) state.selectedObject.color.set(e.target.value); });
+document.getElementById("lightIntensity").addEventListener("input", (e) => {
+  const v = parseFloat(e.target.value);
+  document.getElementById("valLightInt").textContent = v.toFixed(1);
+  if (state.selectedObject?.isPointLight) state.selectedObject.intensity = v;
+});
+
+document.getElementById("turntableToggle").addEventListener("change", (e) => { state.turntable = e.target.checked; });
+document.getElementById("turntableSpeed").addEventListener("input", (e) => {
+  state.turntableSpeed = Number(e.target.value);
+  document.getElementById("valTurntableSpeed").textContent = state.turntableSpeed.toFixed(1);
+});
+document.getElementById("pedestalToggle").addEventListener("change", (e) => {
+  pedestalGroup.visible = e.target.checked;
+  if (heroCharacterObject) {
+    snapObjectToFloor(heroCharacterObject);
+    if (state.selectedObject === heroCharacterObject) refreshSelectionHelpers();
+  }
+  renderOutliner();
+});
+document.getElementById("gridToggle").addEventListener("change", (e) => {
+  gridHelper.visible = e.target.checked;
+  axesHelper.visible = e.target.checked;
+});
+
+document.getElementById("btnLoadRef").addEventListener("click", () => document.getElementById("fileLoadRef").click());
+document.getElementById("btnClearRef").addEventListener("click", () => {
+  clearReferenceImage();
+  showToast("Reference image cleared");
+});
+document.getElementById("refOpacity").addEventListener("input", (e) => {
+  const v = parseFloat(e.target.value);
+  document.getElementById("valRefOpacity").textContent = v.toFixed(2);
+  refOverlayImg.style.opacity = String(v);
+});
+
+["Twist", "Taper", "Noise", "Spherify"].forEach((modName) => {
+  document.getElementById(`mod${modName}`).addEventListener("input", (e) => {
+    const mesh = state.selectedObject;
+    if (!mesh?.userData.modifiers) return;
+    const key = modName.toLowerCase();
+    const v = parseFloat(e.target.value);
+    mesh.userData.modifiers[key] = v;
+    document.getElementById(`valMod${modName}`).textContent = key === "twist" ? `${v}°` : v.toFixed(2);
+    applyModifiersToSelected();
+  });
+});
+
+document.getElementById("btnModApply").addEventListener("click", () => {
+  if (state.selectedObject?.isMesh) {
+    initBaseGeometryData(state.selectedObject);
+    syncInspectorAll();
+    showToast("Modifiers applied!", "success");
+  }
+});
+document.getElementById("btnModReset").addEventListener("click", () => {
+  const mesh = state.selectedObject;
+  if (!mesh?.userData.modifiers) return;
+  mesh.userData.modifiers = { twist: 0, taper: 0, noise: 0, spherify: 0 };
+  applyModifiersToSelected();
+  syncInspectorAll();
+  showToast("Geometry reset");
+});
+
+document.getElementById("softEditRadius").addEventListener("input", (e) => {
+  state.softEditRadius = parseFloat(e.target.value) || 0;
+  document.getElementById("valSoftRadius").textContent = `${state.softEditRadius.toFixed(2)}m`;
+});
+
+function runMeshModelingOp(opFn, successLabel) {
+  const mesh = resolveSingleEditableMesh(state.selectedObject);
+  if (!mesh) return showToast("Select a single Mesh object", "error");
+  if (state.mode === "edit") exitEditMode();
+  const res = opFn(mesh);
+  if (res && res.ok === false) return showToast(res.reason, "error");
+  recomputeCachedSceneStats();
+  refreshSelectionHelpers();
+  syncInspectorAll();
+  refreshEngineAndCodeIfVisible();
+  showToast(typeof successLabel === "function" ? successLabel(res) : successLabel, "success");
+}
+
+document.getElementById("btnMeshSubdivide").addEventListener("click", () =>
+  runMeshModelingOp(subdivideMeshGeometry, (r) => `Subdivided (${r.tris.toLocaleString()} tris)`)
+);
+document.getElementById("btnMeshSmooth").addEventListener("click", () =>
+  runMeshModelingOp((m) => laplacianSmoothMesh(m, 0.45), "Applied Laplacian Smooth")
+);
+document.getElementById("btnMeshMirrorX").addEventListener("click", () =>
+  runMeshModelingOp(mirrorMeshX, "Mirrored geometry on X")
+);
+document.getElementById("btnMeshFlipNorm").addEventListener("click", () =>
+  runMeshModelingOp(flipMeshNormals, "Flipped triangle normals")
+);
+document.getElementById("btnMeshCenterPivot").addEventListener("click", () =>
+  runMeshModelingOp(centerMeshPivot, "Centered pivot to bounding box")
+);
+document.getElementById("btnNormalizeScale").addEventListener("click", () => {
+  const obj = state.selectedObject;
+  if (!obj || obj.isPointLight) return showToast("Select a mesh object", "error");
+  if (!normalizeObjectHeight(obj, 1.7)) return;
+  snapObjectToFloor(obj);
+  refreshSelectionHelpers();
+  syncInspectorAll();
+  refreshEngineAndCodeIfVisible();
+  showToast("Normalized height to 1.70m", "success");
+});
+document.getElementById("pbrPresetGroup").addEventListener("click", (e) => {
+  const chip = e.target.closest("[data-pbr]");
+  if (!chip) return;
+  const key = chip.dataset.pbr;
+  document.querySelectorAll("#pbrPresetGroup .chip").forEach((c) => c.classList.toggle("active", c === chip));
+  const map = {
+    matte: { rough: 0.85, metal: 0.0, em: 0.0 },
+    metal: { rough: 0.24, metal: 0.92, em: 0.0 },
+    ceramic: { rough: 0.12, metal: 0.05, em: 0.0 },
+    neon: { rough: 0.35, metal: 0.0, em: 1.6 },
+  };
+  const cfg = map[key] || map.matte;
+  updateSelectedMeshesMaterial((m) => {
+    if ("roughness" in m) m.roughness = cfg.rough;
+    if ("metalness" in m) m.metalness = cfg.metal;
+    if ("emissiveIntensity" in m) m.emissiveIntensity = cfg.em;
+    if (key === "neon" && m.emissive && m.color) m.emissive.copy(m.color);
+  });
+  syncInspectorAll();
+});
+
+document.getElementById("lightingGroup").addEventListener("click", (e) => {
+  const chip = e.target.closest("[data-light]");
+  if (chip) applyLightingPreset(chip.dataset.light);
+});
+document.getElementById("worldExposure").addEventListener("input", (e) => {
+  const v = parseFloat(e.target.value);
+  renderer.toneMappingExposure = v;
+  document.getElementById("valExposure").textContent = v.toFixed(2);
+  refreshEngineAndCodeIfVisible();
+});
+document.getElementById("worldEnvInt").addEventListener("input", (e) => {
+  const v = parseFloat(e.target.value);
+  scene.environmentIntensity = v;
+  document.getElementById("valEnvInt").textContent = v.toFixed(2);
+});
+document.getElementById("worldAmbient").addEventListener("input", (e) => {
+  const v = parseFloat(e.target.value);
+  hemiLight.intensity = v;
+  document.getElementById("valWorldAmbient").textContent = v.toFixed(2);
+  refreshEngineAndCodeIfVisible();
+});
+document.getElementById("worldSun").addEventListener("input", (e) => {
+  const v = parseFloat(e.target.value);
+  keyLight.intensity = v;
+  document.getElementById("valWorldSun").textContent = v.toFixed(2);
+  refreshEngineAndCodeIfVisible();
+});
+document.getElementById("worldBg").addEventListener("input", (e) => {
+  scene.background.set(e.target.value);
+  refreshEngineAndCodeIfVisible();
+});
+document.getElementById("bgGroup").addEventListener("click", (e) => {
+  const chip = e.target.closest("[data-bg]");
+  if (!chip) return;
+  scene.background.set(chip.dataset.bg);
+  document.getElementById("worldBg").value = chip.dataset.bg;
+  document.querySelectorAll("#bgGroup .chip").forEach((c) => c.classList.toggle("active", c === chip));
+  refreshEngineAndCodeIfVisible();
+});
+document.getElementById("worldShadows").addEventListener("change", (e) => {
+  if (state.ecoMode && e.target.checked) {
+    e.target.checked = false;
+    return showToast("Disable Eco Mode to enable Shadows", "info");
+  }
+  renderer.shadowMap.enabled = e.target.checked;
+  shadowCatcher.visible = e.target.checked;
+});
+
+const texModal = document.getElementById("texModal");
+document.getElementById("textureGrid").addEventListener("click", (e) => {
+  const card = e.target.closest(".tex-card");
+  if (!card) return;
+  document.getElementById("texModalTitle").textContent = card.dataset.label || "Texture Preview";
+  document.getElementById("texModalImg").src = `./${card.dataset.tex}`;
+  texModal.classList.remove("hidden");
+});
+document.getElementById("texModalClose").addEventListener("click", () => texModal.classList.add("hidden"));
+texModal.querySelector(".modal-backdrop").addEventListener("click", () => texModal.classList.add("hidden"));
+
+window.addEventListener("keydown", (e) => {
+  if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return;
+  const key = e.key.toLowerCase();
+
+  if (e.ctrlKey && e.altKey && key === "q") {
+    e.preventDefault();
+    toggleQuadView();
+    return;
+  }
+  if (e.ctrlKey || e.metaKey) {
+    if (key === "z") { e.preventDefault(); undo(); }
+    else if (key === "y") { e.preventDefault(); redo(); }
+    return;
+  }
+  if (e.shiftKey && key === "d") {
+    e.preventDefault();
+    duplicateSelectedObject();
+    return;
+  }
+  if (e.key === "Escape") {
+    helpModal.classList.add("hidden");
+    themeModal.classList.add("hidden");
+    return;
+  }
+  if (e.key === "?" || (e.shiftKey && key === "/")) {
+    helpModal.classList.toggle("hidden");
+    return;
+  }
+
+  switch (key) {
+    case "g": setTransformTool("translate"); break;
+    case "r": setTransformTool("rotate"); break;
+    case "s": setTransformTool("scale"); break;
+    case "f": frameSelectedObject(); break;
+    case "t":
+      document.getElementById("toolbarLeft").classList.toggle("hidden");
+      resizeViewport();
+      break;
+    case "n":
+      inspectorSidebar.classList.toggle("hidden");
+      inspectorResizer.classList.toggle("hidden");
+      resizeViewport();
+      break;
+    case "tab": e.preventDefault(); toggleEditMode(); break;
+    case "x":
+    case "delete": deleteSelectedObject(); break;
+    case "1": applyCameraPreset("front"); break;
+    case "3": applyCameraPreset("right"); break;
+    case "7": applyCameraPreset("top"); break;
+  }
+});
+
+// ==================== QUAD-VIEW & RENDER LOOP ====================
+function renderViewportFrame() {
+  const w = viewportWrap.clientWidth;
+  const h = viewportWrap.clientHeight;
+  if (w <= 0 || h <= 0) return;
+
+  if (!state.quadView) {
+    renderer.setScissorTest(false);
+    renderer.setViewport(0, 0, w, h);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    renderer.render(scene, camera);
+    return;
+  }
+
+  const hw = Math.floor(w / 2);
+  const hh = Math.floor(h / 2);
+  const halfH = Math.max(0.6, camera.position.distanceTo(orbit.target) * 0.42);
+  const halfW = halfH * (hw / Math.max(1, hh));
+
+  [orthoFront, orthoRight, orthoTop].forEach((cam) => {
+    cam.left = -halfW;
+    cam.right = halfW;
+    cam.top = halfH;
+    cam.bottom = -halfH;
+    cam.updateProjectionMatrix();
+  });
+
+  const tgt = orbit.target;
+  orthoFront.position.set(tgt.x, tgt.y, tgt.z + 10);
+  orthoFront.lookAt(tgt);
+  orthoRight.position.set(tgt.x + 10, tgt.y, tgt.z);
+  orthoRight.lookAt(tgt);
+  orthoTop.position.set(tgt.x, tgt.y + 10, tgt.z + 0.001);
+  orthoTop.lookAt(tgt);
+
+  renderer.setScissorTest(true);
+
+  camera.aspect = hw / Math.max(1, hh);
+  camera.updateProjectionMatrix();
+  renderer.setViewport(0, hh, hw, h - hh);
+  renderer.setScissor(0, hh, hw, h - hh);
+  renderer.render(scene, camera);
+
+  renderer.setViewport(hw, hh, w - hw, h - hh);
+  renderer.setScissor(hw, hh, w - hw, h - hh);
+  renderer.render(scene, orthoFront);
+
+  renderer.setViewport(0, 0, hw, hh);
+  renderer.setScissor(0, 0, hw, hh);
+  renderer.render(scene, orthoRight);
+
+  renderer.setViewport(hw, 0, w - hw, hh);
+  renderer.setScissor(hw, 0, w - hw, hh);
+  renderer.render(scene, orthoTop);
+}
+
+function resizeViewport() {
+  const w = viewportWrap.clientWidth;
+  const h = viewportWrap.clientHeight;
+  if (w <= 0 || h <= 0) return;
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h, false);
+}
+window.addEventListener("resize", resizeViewport);
+
+const renderAxisGizmo = createAxisGizmo(axisCanvas, camera, (camName) => applyCameraPreset(camName));
+const clock = new THREE.Clock();
+let frameCount = 0;
+let lastHudTime = performance.now();
+
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.1);
+
+  if (cameraTween.active) {
+    cameraTween.elapsed += dt;
+    const progress = Math.min(1, cameraTween.elapsed / cameraTween.duration);
+    const ease = 1 - Math.pow(1 - progress, 3);
+    camera.position.lerpVectors(cameraTween.startPos, cameraTween.endPos, ease);
+    orbit.target.lerpVectors(cameraTween.startTarget, cameraTween.endTarget, ease);
+    if (progress >= 1) cameraTween.active = false;
+  }
+
+  if (state.animMixer && state.animPlaying && state.animAction) {
+    state.animMixer.update(dt);
+    const clipLen = Math.max(0.01, state.animAction.getClip().duration);
+    const curT = state.animAction.time % clipLen;
+    document.getElementById("animScrub").value = String(curT);
+    document.getElementById("valAnimTime").textContent = `${curT.toFixed(2)}s`;
+  }
+
+  if (recState.active) {
+    recState.elapsed += dt;
+    const progress = Math.min(1, recState.elapsed / recState.duration);
+    const target = heroCharacterObject || state.selectedObject;
+    if (target) target.rotation.y = recState.startRotY + progress * Math.PI * 2;
+    document.getElementById("recProgressText").textContent = `Recording 360°... ${Math.round(progress * 100)}%`;
+    if (progress >= 1) stopTurntableRecording();
+  } else if (state.turntable && heroCharacterObject) {
+    heroCharacterObject.rotation.y += dt * state.turntableSpeed;
+    if (state.selectedObject === heroCharacterObject && !transformControls.dragging && state.showBounds) {
+      refreshSelectionHelpers();
+    }
+  }
+
+  orbit.update();
+  renderViewportFrame();
+  if (!state.quadView) renderAxisGizmo();
+
+  frameCount += 1;
+  const now = performance.now();
+  if (now - lastHudTime >= 400) {
+    const fps = Math.round((frameCount * 1000) / (now - lastHudTime));
+    hudFps.textContent = String(fps);
+    hudCalls.textContent = String(renderer.info.render.calls);
+    hudTris.textContent = state.cachedTriCount.toLocaleString("en-US");
+    hudVerts.textContent = state.cachedVertCount.toLocaleString("en-US");
+    frameCount = 0;
+    lastHudTime = now;
+  }
+}
+
+resizeViewport();
+applyUiTheme(state.uiTheme, false);
+syncThemeModalInputs();
+applyDomTranslations("id");
+applyLightingPreset("studio");
+applyCameraPreset("hero", true);
+renderOutliner();
+renderBookmarkButtons();
+refreshEngineAudit();
+refreshCodeBridge();
+loadHeroCharacter(state.activeCharacterFile);
+animate();

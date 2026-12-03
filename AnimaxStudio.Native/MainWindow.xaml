@@ -1,0 +1,566 @@
+<Window x:Class="AnimaxStudio.Native.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:engine="clr-namespace:AnimaxStudio.Native.Engine"
+        Title="Animax 3D Studio"
+        Width="1440" Height="880" MinWidth="1024" MinHeight="640"
+        WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource BgBrush}"
+        Foreground="{DynamicResource TextBrush}"
+        KeyDown="MainWindow_KeyDown">
+
+  <Window.Resources>
+    <Style TargetType="Button" x:Key="FlatBtn">
+      <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderBrushTheme}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="Padding" Value="8,4" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="4" Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <Style TargetType="Button" x:Key="AccentBtn" BasedOn="{StaticResource FlatBtn}">
+      <Setter Property="Background" Value="{DynamicResource AccentBrush}" />
+      <Setter Property="Foreground" Value="White" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+
+    <Style TargetType="Button" x:Key="ToolRailBtn" BasedOn="{StaticResource FlatBtn}">
+      <Setter Property="Width" Value="34" />
+      <Setter Property="Height" Value="32" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="Margin" Value="0,2" />
+      <Setter Property="FontSize" Value="10.5" />
+      <Setter Property="FontWeight" Value="Bold" />
+    </Style>
+
+    <Style TargetType="TextBox" x:Key="DarkInput">
+      <Setter Property="Background" Value="{DynamicResource BgBrush}" />
+      <Setter Property="Foreground" Value="{DynamicResource TextStrongBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderBrushTheme}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="Padding" Value="5,3" />
+      <Setter Property="CaretBrush" Value="{DynamicResource AccentBrush}" />
+    </Style>
+
+    <Style TargetType="CheckBox" x:Key="StudioCheck">
+      <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+      <Setter Property="Margin" Value="0,3" />
+    </Style>
+
+    <Style TargetType="TabItem" x:Key="StudioTab">
+      <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
+      <Setter Property="Background" Value="{DynamicResource PanelAltBrush}" />
+      <Setter Property="Padding" Value="7,6" />
+      <Setter Property="FontSize" Value="11" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="TabItem">
+            <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{DynamicResource BorderBrushTheme}"
+                    BorderThickness="0,0,1,2" Padding="{TemplateBinding Padding}" Cursor="Hand">
+              <ContentPresenter ContentSource="Header" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsSelected" Value="True">
+                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource PanelBrush}" />
+                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                <Setter Property="Foreground" Value="{DynamicResource TextStrongBrush}" />
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+  </Window.Resources>
+
+  <DockPanel>
+    <!-- 1. TOP TOOLBAR -->
+    <Border DockPanel.Dock="Top" Height="42" Background="{DynamicResource PanelBrush}"
+            BorderBrush="{DynamicResource BorderBrushTheme}" BorderThickness="0,0,0,1" Padding="8,0">
+      <Grid>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+
+        <!-- Brand + Native Menu -->
+        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+          <Border Width="26" Height="26" CornerRadius="6" Background="{DynamicResource AccentBrush}" Margin="0,0,8,0">
+            <TextBlock Text="A3D" Foreground="White" FontWeight="Bold" FontSize="10"
+                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+          </Border>
+          <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+            <TextBlock Text="Animax 3D Studio" FontWeight="Bold" FontSize="12.5" Foreground="{DynamicResource TextStrongBrush}" />
+            <TextBlock Text="Native OpenGL 3.3 Modeling Studio" FontSize="9.5" Foreground="{DynamicResource MutedBrush}" />
+          </StackPanel>
+
+          <Menu Background="Transparent" Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center">
+            <MenuItem x:Name="MenuFile" Header="File" Background="{DynamicResource PanelBrush}">
+              <MenuItem Header="Load Adventurer Mage (PBR)" Click="LoadHeroPbr_Click" Foreground="#111827" />
+              <MenuItem Header="Load Adventurer Mage (Clay)" Click="LoadHeroClay_Click" Foreground="#111827" />
+              <Separator />
+              <MenuItem Header="Import 3D (.glb/.gltf/.obj/.stl/.ply/.3mf/.dae)" Click="Import3D_Click" Foreground="#111827" />
+              <Separator />
+              <MenuItem Header="Export .GLB (glTF 2.0)" Click="ExportGlb_Click" Foreground="#111827" />
+              <MenuItem Header="Export .OBJ" Click="ExportObj_Click" Foreground="#111827" />
+              <MenuItem Header="Export .STL (Binary 3D Print)" Click="ExportStl_Click" Foreground="#111827" />
+              <MenuItem Header="Export .PLY" Click="ExportPly_Click" Foreground="#111827" />
+              <Separator />
+              <MenuItem Header="Save Studio Setup (.json)" Click="SaveSetupJson_Click" Foreground="#111827" />
+              <MenuItem Header="Load Studio Setup (.json)" Click="LoadSetupJson_Click" Foreground="#111827" />
+              <Separator />
+              <MenuItem Header="Capture PNG Snapshot" Click="CapturePng_Click" Foreground="#111827" />
+              <MenuItem Header="Render 4-in-1 Model Sheet" Click="CaptureSheet_Click" Foreground="#111827" />
+            </MenuItem>
+            <MenuItem x:Name="MenuAdd" Header="Add" Background="{DynamicResource PanelBrush}">
+              <MenuItem Header="Cube" Tag="cube" Click="AddPrimitive_Click" Foreground="#111827" />
+              <MenuItem Header="UV Sphere" Tag="sphere" Click="AddPrimitive_Click" Foreground="#111827" />
+              <MenuItem Header="Cylinder" Tag="cylinder" Click="AddPrimitive_Click" Foreground="#111827" />
+              <MenuItem Header="Cone" Tag="cone" Click="AddPrimitive_Click" Foreground="#111827" />
+              <MenuItem Header="Icosahedron" Tag="icosahedron" Click="AddPrimitive_Click" Foreground="#111827" />
+              <MenuItem Header="Torus" Tag="torus" Click="AddPrimitive_Click" Foreground="#111827" />
+              <MenuItem Header="Floor Plane" Tag="plane" Click="AddPrimitive_Click" Foreground="#111827" />
+              <Separator />
+              <MenuItem Header="Point Light" Tag="pointlight" Click="AddPrimitive_Click" Foreground="#111827" />
+            </MenuItem>
+          </Menu>
+        </StackPanel>
+
+        <!-- Center: Shading & Camera Presets -->
+        <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+          <Border Background="{DynamicResource BgBrush}" BorderBrush="{DynamicResource BorderBrushTheme}"
+                  BorderThickness="1" CornerRadius="5" Padding="2" Margin="0,0,8,0">
+            <StackPanel x:Name="ShadingPanel" Orientation="Horizontal">
+              <Button Tag="Wire" Content="Wire" Click="Shading_Click" Style="{StaticResource FlatBtn}" BorderThickness="0" Padding="6,3" />
+              <Button Tag="Clay" Content="Clay" Click="Shading_Click" Style="{StaticResource FlatBtn}" BorderThickness="0" Padding="6,3" />
+              <Button Tag="Sculpt" Content="Sculpt" Click="Shading_Click" Style="{StaticResource FlatBtn}" BorderThickness="0" Padding="6,3" />
+              <Button Tag="Normal" Content="Normal" Click="Shading_Click" Style="{StaticResource FlatBtn}" BorderThickness="0" Padding="6,3" />
+              <Button Tag="Uv" Content="UV" Click="Shading_Click" Style="{StaticResource FlatBtn}" BorderThickness="0" Padding="6,3" />
+              <Button Tag="Toon" Content="Toon" Click="Shading_Click" Style="{StaticResource FlatBtn}" BorderThickness="0" Padding="6,3" />
+              <Button Tag="MatCap" Content="MatCap" Click="Shading_Click" Style="{StaticResource FlatBtn}" BorderThickness="0" Padding="6,3" />
+              <Button Tag="Pbr" Content="Material" Click="Shading_Click" Style="{StaticResource AccentBtn}" Padding="7,3" />
+            </StackPanel>
+          </Border>
+
+          <Border Background="{DynamicResource BgBrush}" BorderBrush="{DynamicResource BorderBrushTheme}"
+                  BorderThickness="1" CornerRadius="5" Padding="2">
+            <StackPanel Orientation="Horizontal">
+              <Button Tag="hero" Content="Hero" Click="CamPreset_Click" Style="{StaticResource FlatBtn}" BorderThickness="0" Padding="6,3" />
+              <Button Tag="front" Content="Front (1)" Click="CamPreset_Click" Style="{StaticResource FlatBtn}" BorderThickness="0" Padding="6,3" />
+              <Button Tag="right" Content="Right (3)" Click="CamPreset_Click" Style="{StaticResource FlatBtn}" BorderThickness="0" Padding="6,3" />
+              <Button Tag="top" Content="Top (7)" Click="CamPreset_Click" Style="{StaticResource FlatBtn}" BorderThickness="0" Padding="6,3" />
+              <Button Tag="left" Content="Left" Click="CamPreset_Click" Style="{StaticResource FlatBtn}" BorderThickness="0" Padding="6,3" />
+              <Button Tag="back" Content="Back" Click="CamPreset_Click" Style="{StaticResource FlatBtn}" BorderThickness="0" Padding="6,3" />
+              <Button x:Name="BtnQuadView" Content="Quad" Click="QuadView_Click" Style="{StaticResource FlatBtn}" BorderThickness="0" Padding="6,3" />
+            </StackPanel>
+          </Border>
+        </StackPanel>
+
+        <!-- Right Actions -->
+        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+          <CheckBox x:Name="ChkEco" Content="Eco" VerticalAlignment="Center" Margin="0,0,8,0"
+                    Foreground="{DynamicResource TextBrush}" Checked="Eco_Changed" Unchecked="Eco_Changed" />
+          <ComboBox x:Name="CmbLang" Width="54" SelectedIndex="0" SelectionChanged="Lang_Changed" Margin="0,0,6,0">
+            <ComboBoxItem Tag="id" Content="ID" />
+            <ComboBoxItem Tag="en" Content="EN" />
+          </ComboBox>
+          <Button Content="Theme" Click="OpenTheme_Click" Style="{StaticResource FlatBtn}" Margin="0,0,6,0" ToolTip="Customize UI Theme &amp; Colors" />
+          <Button Content="Sheet 4x" Click="CaptureSheet_Click" Style="{StaticResource FlatBtn}" Margin="0,0,6,0" />
+          <Button Content="Capture PNG" Click="CapturePng_Click" Style="{StaticResource AccentBtn}" />
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <!-- 2. BOTTOM STATUS BAR -->
+    <Border DockPanel.Dock="Bottom" Height="24" Background="{DynamicResource PanelBrush}"
+            BorderBrush="{DynamicResource BorderBrushTheme}" BorderThickness="0,1,0,0" Padding="10,0">
+      <Grid>
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+          <Border x:Name="BadgeMode" Background="{DynamicResource SurfaceBrush}" CornerRadius="3" Padding="6,1" Margin="0,0,8,0">
+            <TextBlock x:Name="TxtStatusMode" Text="OBJECT MODE" FontSize="10" FontWeight="Bold" Foreground="{DynamicResource TextStrongBrush}" />
+          </Border>
+          <TextBlock x:Name="TxtStatusSelected" Text="Selected: -" FontSize="11" Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center" />
+          <TextBlock x:Name="TxtToast" Text="" FontSize="11" Foreground="{DynamicResource OkBrush}" Margin="16,0,0,0" VerticalAlignment="Center" FontWeight="SemiBold" />
+        </StackPanel>
+        <TextBlock HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="10" Foreground="{DynamicResource MutedBrush}" FontFamily="Consolas"
+                   Text="G Move | R Rotate | S Scale | F Frame | Tab Edit | 1/3/7 Views | Shift+D Dup | X Del | Ctrl+Z Undo | Drag-Drop GLB/OBJ/STL" />
+      </Grid>
+    </Border>
+
+    <!-- 3. WORKSPACE -->
+    <Grid>
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="46" />
+        <ColumnDefinition Width="*" MinWidth="360" />
+        <ColumnDefinition Width="5" />
+        <ColumnDefinition Width="336" MinWidth="260" MaxWidth="520" />
+      </Grid.ColumnDefinitions>
+
+      <!-- Left Tool Rail -->
+      <Border Grid.Column="0" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrushTheme}" BorderThickness="0,0,1,0">
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+          <StackPanel HorizontalAlignment="Center" Margin="0,6">
+            <Button x:Name="BtnModeToggle" Content="OBJ" ToolTip="Toggle Object / Edit Mode (Tab)" Click="ToggleEditMode_Click"
+                    Style="{StaticResource ToolRailBtn}" Height="36" Background="{DynamicResource SurfaceBrush}" Foreground="{DynamicResource TextStrongBrush}" />
+            <Separator Background="{DynamicResource BorderBrushTheme}" Margin="4,5" />
+            <Button x:Name="BtnToolMove" Content="G" ToolTip="Move Tool (G)" Click="Tool_Click" Tag="Translate" Style="{StaticResource AccentBtn}" Width="34" Height="32" Padding="0" Margin="0,2" />
+            <Button x:Name="BtnToolRot" Content="R" ToolTip="Rotate Tool (R)" Click="Tool_Click" Tag="Rotate" Style="{StaticResource ToolRailBtn}" />
+            <Button x:Name="BtnToolScale" Content="S" ToolTip="Scale Tool (S)" Click="Tool_Click" Tag="Scale" Style="{StaticResource ToolRailBtn}" />
+            <Separator Background="{DynamicResource BorderBrushTheme}" Margin="4,5" />
+            <Button Content="FRM" ToolTip="Frame Selected (F)" Click="Frame_Click" Style="{StaticResource ToolRailBtn}" />
+            <Button x:Name="BtnSnap" Content="SNP" ToolTip="Snap to Grid" Click="Snap_Click" Style="{StaticResource ToolRailBtn}" />
+            <Button x:Name="BtnBounds" Content="BOX" ToolTip="Bounding Box Helper" Click="Bounds_Click" Style="{StaticResource ToolRailBtn}" />
+            <Button x:Name="BtnRuler" Content="1m" ToolTip="Scale Ruler" Click="Ruler_Click" Style="{StaticResource ToolRailBtn}" />
+            <Separator Background="{DynamicResource BorderBrushTheme}" Margin="4,5" />
+            <Button Content="DUP" ToolTip="Duplicate (Shift+D)" Click="Duplicate_Click" Style="{StaticResource ToolRailBtn}" />
+            <Button Content="DEL" ToolTip="Delete (X)" Click="Delete_Click" Style="{StaticResource ToolRailBtn}" />
+            <Separator Background="{DynamicResource BorderBrushTheme}" Margin="4,5" />
+            <Button Content="UND" ToolTip="Undo (Ctrl+Z)" Click="Undo_Click" Style="{StaticResource ToolRailBtn}" />
+            <Button Content="RED" ToolTip="Redo (Ctrl+Y)" Click="Redo_Click" Style="{StaticResource ToolRailBtn}" />
+          </StackPanel>
+        </ScrollViewer>
+      </Border>
+
+      <!-- Center: Telemetry Header + Pure Native OpenGL Viewport -->
+      <DockPanel Grid.Column="1">
+        <Border DockPanel.Dock="Top" Height="26" Background="{DynamicResource PanelAltBrush}"
+                BorderBrush="{DynamicResource BorderBrushTheme}" BorderThickness="0,0,0,1" Padding="10,0">
+          <Grid>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+              <TextBlock x:Name="HudFps" Text="FPS: 60" FontFamily="Consolas" FontSize="11" Foreground="{DynamicResource OkBrush}" FontWeight="Bold" Margin="0,0,12,0" />
+              <TextBlock x:Name="HudCalls" Text="Calls: 0" FontFamily="Consolas" FontSize="11" Foreground="{DynamicResource SkyBrush}" Margin="0,0,12,0" />
+              <TextBlock x:Name="HudVerts" Text="Verts: 0" FontFamily="Consolas" FontSize="11" Foreground="{DynamicResource MutedBrush}" Margin="0,0,12,0" />
+              <TextBlock x:Name="HudTris" Text="Tris: 0" FontFamily="Consolas" FontSize="11" Foreground="{DynamicResource MutedBrush}" Margin="0,0,12,0" />
+              <TextBlock x:Name="HudSize" Text="Size: 0.00×0.00×0.00m" FontFamily="Consolas" FontSize="11" Foreground="{DynamicResource TextBrush}" />
+            </StackPanel>
+            <TextBlock x:Name="HudViewportInfo" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="10.5"
+                       Foreground="{DynamicResource MutedBrush}" Text="OpenGL 3.3 PBR • Left Orbit • Right Pan • Scroll Zoom" />
+          </Grid>
+        </Border>
+
+        <engine:OpenGLViewportHost x:Name="ViewportHost" />
+      </DockPanel>
+
+      <!-- Splitter -->
+      <GridSplitter Grid.Column="2" HorizontalAlignment="Stretch" Background="{DynamicResource PanelAltBrush}" />
+
+      <!-- Right Inspector Panel -->
+      <Border Grid.Column="3" Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource BorderBrushTheme}" BorderThickness="1,0,0,0">
+        <Grid>
+          <Grid.RowDefinitions>
+            <RowDefinition Height="165" />
+            <RowDefinition Height="*" />
+          </Grid.RowDefinitions>
+
+          <!-- Outliner -->
+          <DockPanel Grid.Row="0">
+            <Border DockPanel.Dock="Top" Background="{DynamicResource PanelAltBrush}" BorderBrush="{DynamicResource BorderBrushTheme}" BorderThickness="0,0,0,1" Padding="10,5">
+              <Grid>
+                <TextBlock x:Name="LblOutliner" Text="SCENE OUTLINER" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource MutedBrush}" />
+                <TextBlock x:Name="TxtOutlinerCount" Text="0" HorizontalAlignment="Right" FontFamily="Consolas" FontSize="10.5" Foreground="{DynamicResource TextStrongBrush}" />
+              </Grid>
+            </Border>
+            <Border DockPanel.Dock="Bottom" Background="{DynamicResource PanelAltBrush}" BorderBrush="{DynamicResource BorderBrushTheme}" BorderThickness="0,1,0,1" Padding="6,4">
+              <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Content="Toggle Eye" Click="OutlinerEye_Click" Style="{StaticResource FlatBtn}" Padding="6,2" Margin="0,0,4,0" FontSize="10.5" />
+                <Button Content="Rename" Click="OutlinerRename_Click" Style="{StaticResource FlatBtn}" Padding="6,2" Margin="0,0,4,0" FontSize="10.5" />
+                <Button Content="Delete" Click="Delete_Click" Style="{StaticResource FlatBtn}" Padding="6,2" FontSize="10.5" />
+              </StackPanel>
+            </Border>
+            <ListBox x:Name="OutlinerList" Background="{DynamicResource PanelBrush}" BorderThickness="0"
+                     Foreground="{DynamicResource TextBrush}" SelectionChanged="Outliner_SelectionChanged" Padding="4">
+              <ListBox.ItemTemplate>
+                <DataTemplate>
+                  <StackPanel Orientation="Horizontal" Margin="2">
+                    <TextBlock Text="{Binding IconTag}" Foreground="{DynamicResource AccentBrush}" FontFamily="Consolas" FontWeight="Bold" Width="34" />
+                    <TextBlock Text="{Binding DisplayName}" Foreground="{DynamicResource TextBrush}" />
+                  </StackPanel>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+          </DockPanel>
+
+          <!-- Inspector Tabs -->
+          <TabControl Grid.Row="1" Background="{DynamicResource PanelBrush}" BorderThickness="0" Padding="8">
+            <!-- TAB 1: TRANSFORM -->
+            <TabItem x:Name="TabTransform" Header="Transform" Style="{StaticResource StudioTab}">
+              <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <StackPanel>
+                  <TextBlock x:Name="LblLoc" Text="Location (m)" Foreground="{DynamicResource MutedBrush}" FontSize="11" Margin="0,0,0,4" />
+                  <UniformGrid Columns="3" Margin="0,0,0,8">
+                    <TextBox x:Name="PosX" Style="{StaticResource DarkInput}" Margin="0,0,3,0" LostFocus="TransformInput_Commit" KeyDown="TransformInput_KeyDown" />
+                    <TextBox x:Name="PosY" Style="{StaticResource DarkInput}" Margin="2,0" LostFocus="TransformInput_Commit" KeyDown="TransformInput_KeyDown" />
+                    <TextBox x:Name="PosZ" Style="{StaticResource DarkInput}" Margin="3,0,0,0" LostFocus="TransformInput_Commit" KeyDown="TransformInput_KeyDown" />
+                  </UniformGrid>
+
+                  <TextBlock x:Name="LblRot" Text="Rotation (°)" Foreground="{DynamicResource MutedBrush}" FontSize="11" Margin="0,0,0,4" />
+                  <UniformGrid Columns="3" Margin="0,0,0,8">
+                    <TextBox x:Name="RotX" Style="{StaticResource DarkInput}" Margin="0,0,3,0" LostFocus="TransformInput_Commit" KeyDown="TransformInput_KeyDown" />
+                    <TextBox x:Name="RotY" Style="{StaticResource DarkInput}" Margin="2,0" LostFocus="TransformInput_Commit" KeyDown="TransformInput_KeyDown" />
+                    <TextBox x:Name="RotZ" Style="{StaticResource DarkInput}" Margin="3,0,0,0" LostFocus="TransformInput_Commit" KeyDown="TransformInput_KeyDown" />
+                  </UniformGrid>
+
+                  <TextBlock x:Name="LblScl" Text="Scale" Foreground="{DynamicResource MutedBrush}" FontSize="11" Margin="0,0,0,4" />
+                  <UniformGrid Columns="3" Margin="0,0,0,10">
+                    <TextBox x:Name="SclX" Style="{StaticResource DarkInput}" Margin="0,0,3,0" LostFocus="TransformInput_Commit" KeyDown="TransformInput_KeyDown" />
+                    <TextBox x:Name="SclY" Style="{StaticResource DarkInput}" Margin="2,0" LostFocus="TransformInput_Commit" KeyDown="TransformInput_KeyDown" />
+                    <TextBox x:Name="SclZ" Style="{StaticResource DarkInput}" Margin="3,0,0,0" LostFocus="TransformInput_Commit" KeyDown="TransformInput_KeyDown" />
+                  </UniformGrid>
+
+                  <UniformGrid Columns="2" Margin="0,0,0,12">
+                    <Button x:Name="BtnResetTf" Content="Reset Transform" Click="ResetTransform_Click" Style="{StaticResource FlatBtn}" Margin="0,0,3,0" />
+                    <Button x:Name="BtnSnapFloor" Content="Snap to Floor" Click="SnapFloor_Click" Style="{StaticResource FlatBtn}" Margin="3,0,0,0" />
+                  </UniformGrid>
+
+                  <Border Background="{DynamicResource PanelAltBrush}" BorderBrush="{DynamicResource BorderBrushTheme}" BorderThickness="1" CornerRadius="6" Padding="8" Margin="0,0,0,10">
+                    <StackPanel>
+                      <TextBlock x:Name="LblBookmarks" Text="CAMERA BOOKMARKS" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource MutedBrush}" Margin="0,0,0,6" />
+                      <UniformGrid Columns="2" Margin="0,0,0,3">
+                        <Button x:Name="BtnBmLoad0" Tag="0" Content="Slot 1: Kosong" Click="LoadBookmark_Click" Style="{StaticResource FlatBtn}" Margin="0,0,3,3" />
+                        <Button Tag="0" Content="Save 1" Click="SaveBookmark_Click" Style="{StaticResource FlatBtn}" Margin="3,0,0,3" />
+                        <Button x:Name="BtnBmLoad1" Tag="1" Content="Slot 2: Kosong" Click="LoadBookmark_Click" Style="{StaticResource FlatBtn}" Margin="0,0,3,3" />
+                        <Button Tag="1" Content="Save 2" Click="SaveBookmark_Click" Style="{StaticResource FlatBtn}" Margin="3,0,0,3" />
+                        <Button x:Name="BtnBmLoad2" Tag="2" Content="Slot 3: Kosong" Click="LoadBookmark_Click" Style="{StaticResource FlatBtn}" Margin="0,0,3,0" />
+                        <Button Tag="2" Content="Save 3" Click="SaveBookmark_Click" Style="{StaticResource FlatBtn}" Margin="3,0,0,0" />
+                      </UniformGrid>
+                    </StackPanel>
+                  </Border>
+
+                  <Border Background="{DynamicResource PanelAltBrush}" BorderBrush="{DynamicResource BorderBrushTheme}" BorderThickness="1" CornerRadius="6" Padding="8">
+                    <StackPanel>
+                      <TextBlock x:Name="LblDiag" Text="ASSET DIAGNOSTICS" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource MutedBrush}" Margin="0,0,0,6" />
+                      <TextBlock x:Name="DiagSelected" Text="Selected: -" FontFamily="Consolas" FontSize="11" Margin="0,0,0,3" />
+                      <TextBlock x:Name="DiagTris" Text="Triangles: -" FontFamily="Consolas" FontSize="11" Margin="0,0,0,3" />
+                      <TextBlock x:Name="DiagVerts" Text="Vertices: -" FontFamily="Consolas" FontSize="11" Margin="0,0,0,3" />
+                      <TextBlock x:Name="DiagDims" Text="Dimensions: -" FontFamily="Consolas" FontSize="11" Margin="0,0,0,3" />
+                      <TextBlock x:Name="DiagAreaVol" Text="Area / Vol: -" FontFamily="Consolas" FontSize="11" Margin="0,0,0,3" />
+                      <TextBlock x:Name="DiagTopo" Text="Topology: -" FontFamily="Consolas" FontSize="11" Margin="0,0,0,3" />
+                      <TextBlock x:Name="DiagParts" Text="Material Slots: -" FontFamily="Consolas" FontSize="11" />
+                    </StackPanel>
+                  </Border>
+                </StackPanel>
+              </ScrollViewer>
+            </TabItem>
+
+            <!-- TAB 2: MATERIAL -->
+            <TabItem x:Name="TabMaterial" Header="Material" Style="{StaticResource StudioTab}">
+              <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <StackPanel>
+                  <TextBlock x:Name="LblBaseCol" Text="Base Color (Hex)" Foreground="{DynamicResource MutedBrush}" FontSize="11" Margin="0,0,0,4" />
+                  <Grid Margin="0,0,0,8">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="42" />
+                      <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Border x:Name="MatColorPreview" Height="26" CornerRadius="4" Background="#9CA3B8" BorderBrush="{DynamicResource BorderBrushTheme}" BorderThickness="1" />
+                    <TextBox x:Name="TxtMatColor" Grid.Column="1" Text="#9CA3B8" Margin="6,0,0,0" Style="{StaticResource DarkInput}" TextChanged="MatColor_Changed" />
+                  </Grid>
+
+                  <TextBlock x:Name="LblRough" Text="Roughness" Foreground="{DynamicResource MutedBrush}" FontSize="11" />
+                  <Slider x:Name="SldRoughness" Minimum="0.04" Maximum="1" Value="0.55" ValueChanged="MatSlider_Changed" Margin="0,2,0,8" />
+
+                  <TextBlock x:Name="LblMetal" Text="Metallic" Foreground="{DynamicResource MutedBrush}" FontSize="11" />
+                  <Slider x:Name="SldMetallic" Minimum="0" Maximum="1" Value="0.1" ValueChanged="MatSlider_Changed" Margin="0,2,0,8" />
+
+                  <TextBlock x:Name="LblEmis" Text="Emissive Glow" Foreground="{DynamicResource MutedBrush}" FontSize="11" />
+                  <Slider x:Name="SldEmissive" Minimum="0" Maximum="2" Value="0" ValueChanged="MatSlider_Changed" Margin="0,2,0,10" />
+
+                  <Button x:Name="BtnResetMat" Content="Reset Original Materials" Click="ResetMaterial_Click" Style="{StaticResource FlatBtn}" Margin="0,0,0,10" />
+
+                  <Border Background="{DynamicResource PanelAltBrush}" BorderBrush="{DynamicResource BorderBrushTheme}" BorderThickness="1" CornerRadius="6" Padding="8" Margin="0,0,0,10">
+                    <StackPanel>
+                      <TextBlock Text="PBR MATERIAL PRESETS" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource MutedBrush}" Margin="0,0,0,6" />
+                      <UniformGrid Columns="2">
+                        <Button Tag="matte" Content="Matte Plastic" Click="PbrPreset_Click" Style="{StaticResource FlatBtn}" Margin="2" />
+                        <Button Tag="metal" Content="Brushed Metal" Click="PbrPreset_Click" Style="{StaticResource FlatBtn}" Margin="2" />
+                        <Button Tag="ceramic" Content="Gloss Ceramic" Click="PbrPreset_Click" Style="{StaticResource FlatBtn}" Margin="2" />
+                        <Button Tag="neon" Content="Emissive Neon" Click="PbrPreset_Click" Style="{StaticResource FlatBtn}" Margin="2" />
+                      </UniformGrid>
+                    </StackPanel>
+                  </Border>
+
+                  <Border Background="{DynamicResource PanelAltBrush}" BorderBrush="{DynamicResource BorderBrushTheme}" BorderThickness="1" CornerRadius="6" Padding="8" Margin="0,0,0,10">
+                    <StackPanel>
+                      <TextBlock Text="MATCAP PRESETS" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource MutedBrush}" Margin="0,0,0,6" />
+                      <UniformGrid Columns="3">
+                        <Button Tag="RedClay" Content="Red Clay" Click="MatCap_Click" Style="{StaticResource FlatBtn}" Margin="2" />
+                        <Button Tag="Chrome" Content="Chrome" Click="MatCap_Click" Style="{StaticResource FlatBtn}" Margin="2" />
+                        <Button Tag="Pearl" Content="Pearl" Click="MatCap_Click" Style="{StaticResource FlatBtn}" Margin="2" />
+                        <Button Tag="WarmWax" Content="Sculpt Wax" Click="MatCap_Click" Style="{StaticResource FlatBtn}" Margin="2" />
+                        <Button Tag="Obsidian" Content="Obsidian" Click="MatCap_Click" Style="{StaticResource FlatBtn}" Margin="2" />
+                      </UniformGrid>
+                    </StackPanel>
+                  </Border>
+
+                  <Border Background="{DynamicResource PanelAltBrush}" BorderBrush="{DynamicResource BorderBrushTheme}" BorderThickness="1" CornerRadius="6" Padding="8">
+                    <StackPanel>
+                      <TextBlock x:Name="LblTextures" Text="TEXTURE CHANNELS (PNG)" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource MutedBrush}" Margin="0,0,0,6" />
+                      <WrapPanel x:Name="TextureGallery" />
+                    </StackPanel>
+                  </Border>
+                </StackPanel>
+              </ScrollViewer>
+            </TabItem>
+
+            <!-- TAB 3: STAGE / MOD -->
+            <TabItem x:Name="TabStage" Header="Stage/Mod" Style="{StaticResource StudioTab}">
+              <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <StackPanel>
+                  <CheckBox x:Name="ChkPedestal" Content="Show Studio Pedestal" IsChecked="True" Style="{StaticResource StudioCheck}" Checked="StageCheck_Changed" Unchecked="StageCheck_Changed" />
+                  <CheckBox x:Name="ChkGrid" Content="Floor Grid &amp; World Axes" IsChecked="True" Style="{StaticResource StudioCheck}" Checked="StageCheck_Changed" Unchecked="StageCheck_Changed" />
+                  <CheckBox x:Name="ChkWireOverlay" Content="Wireframe Overlay" Style="{StaticResource StudioCheck}" Checked="StageCheck_Changed" Unchecked="StageCheck_Changed" />
+                  <CheckBox x:Name="ChkTurntable" Content="Auto Turntable Rotate" Style="{StaticResource StudioCheck}" Checked="StageCheck_Changed" Unchecked="StageCheck_Changed" />
+
+                  <TextBlock Text="Turntable Speed" Foreground="{DynamicResource MutedBrush}" FontSize="11" Margin="0,4,0,0" />
+                  <Slider x:Name="SldTurntableSpeed" Minimum="0.1" Maximum="2.5" Value="0.6" ValueChanged="TurntableSpeed_Changed" Margin="0,2,0,10" />
+
+                  <Border Background="{DynamicResource PanelAltBrush}" BorderBrush="{DynamicResource BorderBrushTheme}" BorderThickness="1" CornerRadius="6" Padding="8" Margin="0,0,0,10">
+                    <StackPanel>
+                      <TextBlock x:Name="LblMeshModeling" Text="MESH MODELING &amp; EDITING" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource MutedBrush}" Margin="0,0,0,6" />
+                      <UniformGrid Columns="2" Margin="0,0,0,4">
+                        <Button x:Name="BtnSubdivide" Content="Subdivide (1→4)" Click="Subdivide_Click" Style="{StaticResource AccentBtn}" Margin="0,0,3,4" />
+                        <Button x:Name="BtnSmoothMesh" Content="Laplacian Smooth" Click="SmoothMesh_Click" Style="{StaticResource FlatBtn}" Margin="3,0,0,4" />
+                        <Button x:Name="BtnMirrorX" Content="Mirror X" Click="MirrorX_Click" Style="{StaticResource FlatBtn}" Margin="0,0,3,0" />
+                        <Button x:Name="BtnFlipNorm" Content="Flip Normals" Click="FlipNormals_Click" Style="{StaticResource FlatBtn}" Margin="3,0,0,0" />
+                      </UniformGrid>
+                      <UniformGrid Columns="2" Margin="0,0,0,6">
+                        <Button x:Name="BtnCenterPivot" Content="Center Pivot" Click="CenterPivot_Click" Style="{StaticResource FlatBtn}" Margin="0,0,3,0" />
+                        <Button x:Name="BtnNormalizeScale" Content="Normalize 1.70m" Click="NormalizeScale_Click" Style="{StaticResource FlatBtn}" Margin="3,0,0,0" />
+                      </UniformGrid>
+                      <TextBlock x:Name="TxtSoftRadius" Text="Edit Soft Radius: 0.00m" FontSize="11" />
+                      <Slider x:Name="SldSoftRadius" Minimum="0" Maximum="0.8" Value="0" ValueChanged="SoftRadius_Changed" Margin="0,2,0,0" />
+                    </StackPanel>
+                  </Border>
+
+                  <Border Background="{DynamicResource PanelAltBrush}" BorderBrush="{DynamicResource BorderBrushTheme}" BorderThickness="1" CornerRadius="6" Padding="8" Margin="0,0,0,10">
+                    <StackPanel>
+                      <TextBlock x:Name="LblModifiers" Text="PROCEDURAL MODIFIERS" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource MutedBrush}" Margin="0,0,0,4" />
+                      <TextBlock x:Name="TxtModNote" Text="Select a primitive mesh (≤ 15,000 verts)." FontSize="10.5" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" Margin="0,0,0,6" />
+
+                      <TextBlock Text="Twist (°)" FontSize="11" />
+                      <Slider x:Name="SldTwist" Minimum="-180" Maximum="180" Value="0" ValueChanged="ModSlider_Changed" />
+                      <TextBlock Text="Taper" FontSize="11" Margin="0,4,0,0" />
+                      <Slider x:Name="SldTaper" Minimum="-1" Maximum="1" Value="0" ValueChanged="ModSlider_Changed" />
+                      <TextBlock Text="Displace Noise" FontSize="11" Margin="0,4,0,0" />
+                      <Slider x:Name="SldNoise" Minimum="0" Maximum="0.6" Value="0" ValueChanged="ModSlider_Changed" />
+                      <TextBlock Text="Spherify" FontSize="11" Margin="0,4,0,0" />
+                      <Slider x:Name="SldSpherify" Minimum="0" Maximum="1" Value="0" ValueChanged="ModSlider_Changed" Margin="0,0,0,8" />
+
+                      <UniformGrid Columns="2">
+                        <Button x:Name="BtnModApply" Content="Apply" Click="ModApply_Click" Style="{StaticResource AccentBtn}" Margin="0,0,3,0" />
+                        <Button x:Name="BtnModReset" Content="Reset Geo" Click="ModReset_Click" Style="{StaticResource FlatBtn}" Margin="3,0,0,0" />
+                      </UniformGrid>
+                    </StackPanel>
+                  </Border>
+
+                  <Border Background="{DynamicResource PanelAltBrush}" BorderBrush="{DynamicResource BorderBrushTheme}" BorderThickness="1" CornerRadius="6" Padding="8">
+                    <StackPanel>
+                      <TextBlock x:Name="LblLod" Text="NATIVE MESH LOD DECIMATOR" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource MutedBrush}" Margin="0,0,0,4" />
+                      <TextBlock x:Name="TxtLodRatio" Text="Target Poly Ratio: 50%" FontSize="11" />
+                      <Slider x:Name="SldLodRatio" Minimum="0.2" Maximum="0.9" Value="0.5" ValueChanged="LodSlider_Changed" Margin="0,2,0,8" />
+                      <UniformGrid Columns="2">
+                        <Button x:Name="BtnDecimate" Content="Decimate LOD" Click="Decimate_Click" Style="{StaticResource AccentBtn}" Margin="0,0,3,0" />
+                        <Button x:Name="BtnRestoreLod" Content="Restore Original" Click="RestoreLod_Click" Style="{StaticResource FlatBtn}" Margin="3,0,0,0" />
+                      </UniformGrid>
+                    </StackPanel>
+                  </Border>
+                </StackPanel>
+              </ScrollViewer>
+            </TabItem>
+
+            <!-- TAB 4: WORLD -->
+            <TabItem x:Name="TabWorld" Header="World" Style="{StaticResource StudioTab}">
+              <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <StackPanel>
+                  <TextBlock x:Name="LblWorldLights" Text="Lighting Presets" Foreground="{DynamicResource MutedBrush}" FontSize="11" Margin="0,0,0,6" />
+                  <UniformGrid Columns="3" Margin="0,0,0,10">
+                    <Button Tag="Studio" Content="Studio" Click="LightPreset_Click" Style="{StaticResource FlatBtn}" Margin="2" />
+                    <Button Tag="Warm" Content="Warm" Click="LightPreset_Click" Style="{StaticResource FlatBtn}" Margin="2" />
+                    <Button Tag="Cyber" Content="Cyber" Click="LightPreset_Click" Style="{StaticResource FlatBtn}" Margin="2" />
+                    <Button Tag="Contrast" Content="Contrast" Click="LightPreset_Click" Style="{StaticResource FlatBtn}" Margin="2" />
+                    <Button Tag="Sunset" Content="Sunset" Click="LightPreset_Click" Style="{StaticResource FlatBtn}" Margin="2" />
+                  </UniformGrid>
+
+                  <TextBlock x:Name="LblExp" Text="Exposure" FontSize="11" />
+                  <Slider x:Name="SldExposure" Minimum="0.3" Maximum="2.5" Value="1.05" ValueChanged="WorldSlider_Changed" Margin="0,2,0,8" />
+
+                  <TextBlock x:Name="LblEnv" Text="Env IBL Intensity" FontSize="11" />
+                  <Slider x:Name="SldEnv" Minimum="0" Maximum="2.5" Value="0.85" ValueChanged="WorldSlider_Changed" Margin="0,2,0,8" />
+
+                  <TextBlock x:Name="LblAmb" Text="Ambient Light" FontSize="11" />
+                  <Slider x:Name="SldAmbient" Minimum="0" Maximum="2.5" Value="0.65" ValueChanged="WorldSlider_Changed" Margin="0,2,0,8" />
+
+                  <TextBlock x:Name="LblSun" Text="Key Light" FontSize="11" />
+                  <Slider x:Name="SldSun" Minimum="0" Maximum="5" Value="2.1" ValueChanged="WorldSlider_Changed" Margin="0,2,0,10" />
+
+                  <TextBlock x:Name="LblBgCol" Text="Viewport Background (Hex)" Foreground="{DynamicResource MutedBrush}" FontSize="11" Margin="0,0,0,4" />
+                  <TextBox x:Name="TxtWorldBg" Text="#1B1B20" Style="{StaticResource DarkInput}" TextChanged="WorldBg_Changed" Margin="0,0,0,8" />
+                  <CheckBox x:Name="ChkShadows" Content="PCF Directional Shadows (2048px)" IsChecked="True" Style="{StaticResource StudioCheck}" Checked="ShadowCheck_Changed" Unchecked="ShadowCheck_Changed" />
+                </StackPanel>
+              </ScrollViewer>
+            </TabItem>
+
+            <!-- TAB 5: ENGINE / CODE -->
+            <TabItem x:Name="TabCode" Header="Engine" Style="{StaticResource StudioTab}">
+              <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <StackPanel>
+                  <TextBlock x:Name="LblEngineAudit" Text="Engine Readiness Audit" Foreground="{DynamicResource MutedBrush}" FontSize="11" Margin="0,0,0,4" />
+                  <ComboBox x:Name="CmbEngineProfile" SelectedIndex="0" SelectionChanged="EngineProfile_Changed" Margin="0,0,0,8">
+                    <ComboBoxItem Tag="unity" Content="Unity (URP / HDRP)" />
+                    <ComboBoxItem Tag="unreal" Content="Unreal Engine 5 (Nanite)" />
+                    <ComboBoxItem Tag="godot" Content="Godot 4.x (Forward+)" />
+                    <ComboBoxItem Tag="blender" Content="Blender 4.x (Cycles / Eevee)" />
+                    <ComboBoxItem Tag="threejs" Content="Three.js / WebGL 2.0" />
+                    <ComboBoxItem Tag="print3d" Content="3D Print (.STL Slicer)" />
+                  </ComboBox>
+
+                  <Border Background="{DynamicResource PanelAltBrush}" BorderBrush="{DynamicResource BorderBrushTheme}" BorderThickness="1" CornerRadius="6" Padding="8" Margin="0,0,0,10">
+                    <StackPanel x:Name="AuditResultsPanel" />
+                  </Border>
+
+                  <TextBlock x:Name="LblExport" Text="Export Asset" Foreground="{DynamicResource MutedBrush}" FontSize="11" Margin="0,0,0,4" />
+                  <UniformGrid Columns="4" Margin="0,0,0,12">
+                    <Button Content=".GLB" Click="ExportGlb_Click" Style="{StaticResource AccentBtn}" Margin="0,0,3,0" />
+                    <Button Content=".OBJ" Click="ExportObj_Click" Style="{StaticResource FlatBtn}" Margin="2,0" />
+                    <Button Content=".STL" Click="ExportStl_Click" Style="{StaticResource FlatBtn}" Margin="2,0" />
+                    <Button Content=".PLY" Click="ExportPly_Click" Style="{StaticResource FlatBtn}" Margin="3,0,0,0" />
+                  </UniformGrid>
+
+                  <TextBlock x:Name="LblCodeBridge" Text="Multi-Engine Code Bridge" Foreground="{DynamicResource MutedBrush}" FontSize="11" Margin="0,0,0,4" />
+                  <ComboBox x:Name="CmbCodeLang" SelectedIndex="0" SelectionChanged="CodeLang_Changed" Margin="0,0,0,6">
+                    <ComboBoxItem Tag="unity" Content="Unity (C#)" />
+                    <ComboBoxItem Tag="godot" Content="Godot 4 (GDScript)" />
+                    <ComboBoxItem Tag="unreal" Content="Unreal Engine 5 (C++)" />
+                    <ComboBoxItem Tag="blender" Content="Blender (Python bpy)" />
+                    <ComboBoxItem Tag="threejs" Content="Three.js (JS)" />
+                    <ComboBoxItem Tag="babylon" Content="Babylon.js (JS)" />
+                  </ComboBox>
+
+                  <TextBox x:Name="TxtCodeBridge" IsReadOnly="True" TextWrapping="NoWrap" AcceptsReturn="True"
+                           VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" Height="175"
+                           FontFamily="Consolas" FontSize="10.5" Padding="8"
+                           Background="{DynamicResource CodeBgBrush}" Foreground="{DynamicResource CodeTextBrush}"
+                           BorderBrush="{DynamicResource BorderBrushTheme}" Margin="0,0,0,6" />
+                  <Button x:Name="BtnCopyCode" Content="Copy Code" Click="CopyCode_Click" Style="{StaticResource AccentBtn}" />
+                </StackPanel>
+              </ScrollViewer>
+            </TabItem>
+          </TabControl>
+        </Grid>
+      </Border>
+    </Grid>
+  </DockPanel>
+</Window>
