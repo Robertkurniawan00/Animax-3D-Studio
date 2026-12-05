@@ -397,8 +397,8 @@ const server = http.createServer(async (req, res) => {
       app: "Animax 3D Studio",
       importFormats: [".glb", ".gltf", ".obj", ".stl", ".ply", ".dae", ".3mf", ".fbx"],
       exportFormats: [".glb", ".gltf", ".obj", ".stl", ".ply", ".usdz"],
-      modelingTools: ["subdivide", "laplacian-smooth", "mirror-x", "flip-normals", "center-pivot", "normalize-scale", "soft-edit", "lod-decimate"],
-      creators: ["humanoid-blockout", "modular-sword", "stylized-tree", "stylized-rock", "lathe-profile", "image-relief", "svg-extrude", "raster-cutout", "ai3d-proxy"],
+      modelingTools: ["subdivide", "laplacian-smooth", "mirror-x", "flip-normals", "center-pivot", "normalize-scale", "auto-box-uv", "vertex-paint", "join-meshes", "csg-boolean", "soft-edit", "lod-decimate"],
+      creators: ["humanoid-rig", "modular-sword", "stylized-tree", "stylized-rock", "lathe-profile", "ai3d-proxy"],
       engineTargets: ["unity", "unreal", "godot", "blender", "webgl", "print3d"],
       nativeCliProcess: "AnimaxStudio.exe --process <input> <output> [--subdivide] [--smooth] [--decimate 0.5] [--normalize 1.7] [--snap-floor]",
     });

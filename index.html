@@ -297,7 +297,7 @@
         </div>
 
         <div class="tabs-body">
-          <!-- TAB 0: CREATE 3D (PREFABS, 2D-TO-3D, LATHE & AI 3D) -->
+          <!-- TAB 0: CREATE 3D (PREFABS, RIG POSE, LATHE & AI 3D) -->
           <div id="tab-create" class="tab-panel hidden">
             <div class="stack">
               <div class="card-mini">
@@ -311,30 +311,19 @@
                   <input type="range" id="prefabDetail" min="0.7" max="1.6" step="0.05" value="1.0" />
                 </div>
                 <div class="preset-grid">
-                  <button type="button" class="btn-sub accent" data-prefab="humanoid" data-i18n="prefab.humanoid">Humanoid Blockout</button>
+                  <button type="button" class="btn-sub accent" data-prefab="humanoid" data-i18n="prefab.humanoid">Humanoid Rig</button>
                   <button type="button" class="btn-sub accent" data-prefab="sword" data-i18n="prefab.sword">Modular Sword</button>
                   <button type="button" class="btn-sub" data-prefab="tree" data-i18n="prefab.tree">Stylized Tree</button>
                   <button type="button" class="btn-sub" data-prefab="rock" data-i18n="prefab.rock">Stylized Rock</button>
                 </div>
-              </div>
-
-              <div class="card-mini">
-                <h3 data-i18n="sec.2dto3d">2D to 3D Lokal (Tanpa CUDA)</h3>
-                <p class="note-box" data-i18n="crt.2dNote">Ubah gambar PNG/JPG/SVG menjadi 3D Relief bertekstur atau Cutout Extrude secara offline.</p>
-                <button type="button" id="btnPick2dSource" class="btn-sub" data-i18n="btn.pick2d">Pilih Gambar PNG / JPG / SVG</button>
-                <img id="preview2dImg" class="preview-2d hidden" alt="2D Source Preview" />
-                <div class="slider-group">
-                  <div class="row-between"><span data-i18n="crt.depth">Kedalaman Extrude</span><code id="val2dDepth">0.16m</code></div>
-                  <input type="range" id="inp2dDepth" min="0.04" max="0.45" step="0.02" value="0.16" />
-                </div>
-                <div class="slider-group">
-                  <div class="row-between"><span data-i18n="crt.res">Resolusi Grid</span><code id="val2dRes">64</code></div>
-                  <input type="range" id="inp2dRes" min="32" max="120" step="8" value="64" />
-                </div>
-                <label class="check-row"><input type="checkbox" id="chk2dInvert" /><span data-i18n="crt.invert">Balik Relief (Invert Height)</span></label>
-                <div class="btn-row">
-                  <button type="button" id="btnGenRelief" class="btn-sub accent" data-i18n="btn.genRelief">3D Relief Mesh</button>
-                  <button type="button" id="btnGenCutout" class="btn-sub" data-i18n="btn.genCutout">Extrude Silhouette</button>
+                <div class="row-between" style="margin-top:2px;">
+                  <select id="humanoidPoseSelect" class="select-full">
+                    <option value="apose">A-Pose (Standard)</option>
+                    <option value="tpose">T-Pose (Rig Bind)</option>
+                    <option value="idle">Idle Stance</option>
+                    <option value="walk">Walk Pose</option>
+                  </select>
+                  <button type="button" id="btnApplyHumanoidPose" class="btn-sub" data-i18n="btn.applyPose">Set Pose</button>
                 </div>
               </div>
 
@@ -369,6 +358,8 @@
                     <option value="tripo">Tripo3D API v2</option>
                   </select>
                 </div>
+                <button type="button" id="btnPickAiRef" class="btn-sub" data-i18n="btn.pickAiRef">Upload Gambar Referensi AI</button>
+                <img id="previewAiRefImg" class="preview-ai-ref hidden" alt="AI Reference Preview" />
                 <details class="mini-details">
                   <summary data-i18n="crt.keys">API Keys &amp; Worker URL (Session Only)</summary>
                   <div class="stack" style="margin-top:6px;">
@@ -382,7 +373,7 @@
                   <button type="button" id="btnAiTextTo3d" class="btn-sub accent" data-i18n="btn.aiText3d">2. Text to 3D</button>
                   <button type="button" id="btnAiImageTo3d" class="btn-sub accent" data-i18n="btn.aiImg3d">Image to 3D</button>
                 </div>
-                <div id="ai3dStatusText" class="note-box">Ready. Use Prefabs / 2D-to-3D offline, or connect a Worker / API key.</div>
+                <div id="ai3dStatusText" class="note-box">Ready. Use Prefabs / Lathe offline, or connect a Worker / API key.</div>
               </div>
             </div>
           </div>
@@ -502,6 +493,23 @@
                   <button type="button" class="chip" data-matcap="ivory">Soft Ivory</button>
                 </div>
               </div>
+
+              <div class="card-mini">
+                <h3 data-i18n="sec.paint">Vertex Color Brush</h3>
+                <div class="row-between">
+                  <span data-i18n="pnt.color">Warna Kuas</span>
+                  <input type="color" id="paintColor" value="#ff7a29" />
+                </div>
+                <div class="slider-group">
+                  <div class="row-between"><span data-i18n="pnt.radius">Radius Kuas</span><code id="valPaintRadius">0.22m</code></div>
+                  <input type="range" id="paintRadius" min="0.05" max="0.8" step="0.02" value="0.22" />
+                </div>
+                <button type="button" id="btnPaintMode" class="btn-sub accent" data-i18n="btn.paintMode">Aktifkan Paint Mode</button>
+                <div class="btn-row">
+                  <button type="button" id="btnPaintFill" class="btn-sub" data-i18n="btn.paintFill">Fill Mesh</button>
+                  <button type="button" id="btnPaintClear" class="btn-sub" data-i18n="btn.paintClear">Reset Warna</button>
+                </div>
+              </div>
             </div>
 
             <div id="lightControlsWrap" class="stack hidden">
@@ -589,8 +597,25 @@
                     <button type="button" id="btnMeshMirrorX" class="btn-sub" data-i18n="btn.mirrorX">Mirror X</button>
                     <button type="button" id="btnMeshFlipNorm" class="btn-sub" data-i18n="btn.flipNorm">Flip Normals</button>
                   </div>
+                  <button type="button" id="btnMeshAutoUv" class="btn-sub accent" data-i18n="btn.autoUv">Auto Box UV Projection</button>
                   <button type="button" id="btnMeshCenterPivot" class="btn-sub" data-i18n="btn.centerPivot">Center Pivot to Bounds</button>
                   <button type="button" id="btnNormalizeScale" class="btn-sub" data-i18n="btn.normScale">Normalize Scale (1.70m)</button>
+                </div>
+              </div>
+
+              <div class="card-mini">
+                <h3 data-i18n="sec.kitbash">Kitbash Join &amp; Boolean CSG</h3>
+                <div class="field-group">
+                  <label data-i18n="kb.target">Gabung / Potong Dengan Objek</label>
+                  <select id="kitbashTargetSelect" class="select-full"></select>
+                </div>
+                <div class="btn-row">
+                  <button type="button" id="btnKitbashJoin" class="btn-sub accent" data-i18n="btn.joinMeshes">Join / Merge</button>
+                  <button type="button" id="btnCsgUnion" class="btn-sub" data-i18n="btn.csgUnion">CSG Union</button>
+                </div>
+                <div class="btn-row">
+                  <button type="button" id="btnCsgSubtract" class="btn-sub" data-i18n="btn.csgSub">CSG Subtract</button>
+                  <button type="button" id="btnCsgIntersect" class="btn-sub" data-i18n="btn.csgInt">CSG Intersect</button>
                 </div>
               </div>
 
@@ -773,7 +798,7 @@
   <input type="file" id="fileImport3d" accept=".glb,.gltf,.fbx,.obj,.stl,.ply,.dae,.3mf" class="hidden" />
   <input type="file" id="fileLoadJson" accept=".json" class="hidden" />
   <input type="file" id="fileLoadRef" accept="image/*" class="hidden" />
-  <input type="file" id="file2dTo3d" accept="image/*,.svg" class="hidden" />
+  <input type="file" id="fileAiRefImg" accept="image/png,image/jpeg,image/webp" class="hidden" />
   <input type="file" id="fileLoadHdri" accept=".hdr,.exr" class="hidden" />
 
   <div id="texModal" class="modal hidden" role="dialog" aria-modal="true">

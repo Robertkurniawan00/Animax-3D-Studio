@@ -151,6 +151,39 @@ public sealed class MeshPart
         LocalBoundsMin = new Vec3(minX, minY, minZ);
         LocalBoundsMax = new Vec3(maxX, maxY, maxZ);
     }
+
+    public MeshPart CloneDeep()
+    {
+        var copy = new MeshPart
+        {
+            Positions = (float[])Positions.Clone(),
+            Normals = (float[])Normals.Clone(),
+            Uvs = (float[])Uvs.Clone(),
+            Indices = (uint[])Indices.Clone(),
+            BasePositions = BasePositions != null ? (float[])BasePositions.Clone() : null,
+            OriginalPositions = OriginalPositions != null ? (float[])OriginalPositions.Clone() : null,
+            OriginalNormals = OriginalNormals != null ? (float[])OriginalNormals.Clone() : null,
+            OriginalUvs = OriginalUvs != null ? (float[])OriginalUvs.Clone() : null,
+            OriginalIndices = OriginalIndices != null ? (uint[])OriginalIndices.Clone() : null,
+            Material = new PbrMaterialData
+            {
+                Name = Material.Name,
+                BaseColor = Material.BaseColor,
+                Roughness = Material.Roughness,
+                Metallic = Material.Metallic,
+                Emissive = Material.Emissive,
+                DoubleSided = Material.DoubleSided,
+                DiffuseTexture = Material.DiffuseTexture,
+                NormalTexture = Material.NormalTexture,
+                MetallicRoughnessTexture = Material.MetallicRoughnessTexture,
+            },
+            LocalBoundsMin = LocalBoundsMin,
+            LocalBoundsMax = LocalBoundsMax,
+            GpuDirty = true,
+        };
+        copy.Material.SnapshotOriginals();
+        return copy;
+    }
 }
 
 public sealed class VertexClusterHandle
@@ -161,7 +194,7 @@ public sealed class VertexClusterHandle
 
 public sealed class SceneNode
 {
-    public Guid Id { get; } = Guid.NewGuid();
+    public Guid Id { get; private set; } = Guid.NewGuid();
     public string Name { get; set; } = "Object";
     public Vec3 Position { get; set; } = Vec3.Zero;
     public Vec3 RotationDeg { get; set; } = Vec3.Zero;
@@ -234,5 +267,29 @@ public sealed class SceneNode
             }
         }
         return (wMin, wMax);
+    }
+
+    public SceneNode CloneDeep(bool preserveId = true)
+    {
+        var copy = new SceneNode
+        {
+            Id = preserveId ? Id : Guid.NewGuid(),
+            Name = Name,
+            Position = Position,
+            RotationDeg = RotationDeg,
+            Scale = Scale,
+            Visible = Visible,
+            IsHeroCharacter = IsHeroCharacter,
+            IsPedestal = IsPedestal,
+            IsPointLight = IsPointLight,
+            PrimitiveType = PrimitiveType,
+            LightColor = LightColor,
+            LightIntensity = LightIntensity,
+            Modifiers = Modifiers != null
+                ? new ModifierParams { Twist = Modifiers.Twist, Taper = Modifiers.Taper, Noise = Modifiers.Noise, Spherify = Modifiers.Spherify }
+                : null
+        };
+        foreach (var p in Parts) copy.Parts.Add(p.CloneDeep());
+        return copy;
     }
 }

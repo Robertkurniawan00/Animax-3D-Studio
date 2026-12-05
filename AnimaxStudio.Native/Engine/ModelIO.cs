@@ -63,9 +63,8 @@ public static class ModelIO
     }
 
     // ==================== GLB / GLTF 2.0 IMPORTER ====================
-    private static SceneNode LoadGlb(string path, string name)
+    public static SceneNode ImportGlbBytes(byte[] all, string name, string baseDir = ".")
     {
-        byte[] all = File.ReadAllBytes(path);
         if (all.Length < 12) throw new InvalidDataException("Invalid GLB header.");
         uint magic = BitConverter.ToUInt32(all, 0);
         if (magic != 0x46546C67) throw new InvalidDataException("Not a valid glTF Binary (.glb) file.");
@@ -86,8 +85,11 @@ public static class ModelIO
         }
 
         if (jsonBytes == null) throw new InvalidDataException("GLB missing JSON chunk.");
-        return ParseGltfJson(Encoding.UTF8.GetString(jsonBytes), Path.GetDirectoryName(path) ?? ".", name, binBytes);
+        return ParseGltfJson(Encoding.UTF8.GetString(jsonBytes), baseDir, name, binBytes);
     }
+
+    private static SceneNode LoadGlb(string path, string name)
+        => ImportGlbBytes(File.ReadAllBytes(path), name, Path.GetDirectoryName(path) ?? ".");
 
     private static SceneNode LoadGltf(string path, string name)
     {

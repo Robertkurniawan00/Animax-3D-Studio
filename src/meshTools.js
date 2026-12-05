@@ -469,3 +469,242 @@ export function computeObjectTopologyMetrics(root) {
     topologySkipped,
   };
 }
+
+/**
+ * Triplanar / Box UV projection per triangle (splits indexed vertices if needed so hard corners stay distortion-free).
+ */
+export function applyAutoBoxUvProjection(root, tileScale = 1.0) {
+  if (!root || root.isPointLight) return 0;
+  let updatedMeshes = 0;
+
+  root.traverse((mesh) => {
+    if (!mesh.isMesh || mesh.userData.isWireOverlay || mesh.userData.isLightProxy || mesh.userData.isVertexHandle) return;
+    let geom = mesh.geometry;
+    const posAttr = geom?.getAttribute("position");
+    if (!posAttr) return;
+
+    if (geom.getIndex()) {
+      const nonIdx = geom.toNonIndexed();
+      geom.dispose();
+      geom = nonIdx;
+      mesh.geometry = geom;
+    }
+
+    geom.computeBoundingBox();
+    const box = geom.boundingBox;
+    const min = box ? box.min : new THREE.Vector3();
+    const size = box ? box.getSize(new THREE.Vector3()) : new THREE.Vector3(1, 1, 1);
+    const invSpan = tileScale / Math.max(size.x, size.y, size.z, 1e-4);
+
+    const p = geom.getAttribute("position");
+    const uvArr = new Float32Array(p.count * 2);
+    const v0 = new THREE.Vector3(), v1 = new THREE.Vector3(), v2 = new THREE.Vector3();
+    const e1 = new THREE.Vector3(), e2 = new THREE.Vector3(), n = new THREE.Vector3();
+
+    for (let i = 0; i + 2 < p.count; i += 3) {
+      v0.fromBufferAttribute(p, i);
+      v1.fromBufferAttribute(p, i + 1);
+      v2.fromBufferAttribute(p, i + 2);
+      n.crossVectors(e1.subVectors(v1, v0), e2.subVectors(v2, v0));
+      const ax = Math.abs(n.x), ay = Math.abs(n.y), az = Math.abs(n.z);
+
+      for (let k = 0; k < 3; k++) {
+        const vi = i + k;
+        const vx = (p.getX(vi) - min.x) * invSpan;
+        const vy = (p.getY(vi) - min.y) * invSpan;
+        const vz = (p.getZ(vi) - min.z) * invSpan;
+        if (ax >= ay && ax >= az) {
+          uvArr[vi * 2] = vz;
+          uvArr[vi * 2 + 1] = vy;
+        } else if (ay >= ax && ay >= az) {
+          uvArr[vi * 2] = vx;
+          uvArr[vi * 2 + 1] = vz;
+        } else {
+          uvArr[vi * 2] = vx;
+          uvArr[vi * 2 + 1] = vy;
+        }
+      }
+    }
+
+    geom.setAttribute("uv", new THREE.Float32BufferAttribute(uvArr, 2));
+    syncMeshAuxAfterTopologyChange(mesh);
+    updatedMeshes += 1;
+  });
+  return updatedMeshes;
+}
+
+function ensureVertexColorAttr(mesh) {
+  const geom = mesh?.geometry;
+  const pos = geom?.getAttribute("position");
+  if (!pos) return null;
+  let colAttr = geom.getAttribute("color");
+  if (!colAttr) {
+    const arr = new Float32Array(pos.count * 3).fill(1.0);
+    colAttr = new THREE.Float32BufferAttribute(arr, 3);
+    geom.setAttribute("color", colAttr);
+  }
+  const mat = mesh.userData.originalMaterial || mesh.material;
+  if (mat && !mat.vertexColors) {
+    mat.vertexColors = true;
+    mat.needsUpdate = true;
+  }
+  return colAttr;
+}
+
+export function paintVertexColorAtPoint(mesh, worldPoint, colorHex = "#ff7a29", radius = 0.22, strength = 0.85) {
+  if (!mesh?.isMesh) return 0;
+  const colAttr = ensureVertexColorAttr(mesh);
+  const posAttr = mesh.geometry.getAttribute("position");
+  if (!colAttr || !posAttr) return 0;
+
+  mesh.updateMatrixWorld(true);
+  const invMat = mesh.matrixWorld.clone().invert();
+  const localHit = worldPoint.clone().applyMatrix4(invMat);
+  const avgScale = (Math.abs(mesh.scale.x) + Math.abs(mesh.scale.y) + Math.abs(mesh.scale.z)) / 3 || 1;
+  const localRadius = Math.max(0.01, radius / avgScale);
+
+  const target = new THREE.Color(colorHex);
+  const v = new THREE.Vector3();
+  let touched = 0;
+
+  for (let i = 0; i < posAttr.count; i++) {
+    v.fromBufferAttribute(posAttr, i);
+    const d = v.distanceTo(localHit);
+    if (d <= localRadius) {
+      const falloff = 0.5 * (1 + Math.cos(Math.PI * (d / localRadius))) * strength;
+      const r = colAttr.getX(i);
+      const g = colAttr.getY(i);
+      const b = colAttr.getZ(i);
+      colAttr.setXYZ(
+        i,
+        THREE.MathUtils.lerp(r, target.r, falloff),
+        THREE.MathUtils.lerp(g, target.g, falloff),
+        THREE.MathUtils.lerp(b, target.b, falloff)
+      );
+      touched += 1;
+    }
+  }
+  if (touched > 0) colAttr.needsUpdate = true;
+  return touched;
+}
+
+export function fillObjectVertexColor(root, colorHex = "#ffffff") {
+  if (!root || root.isPointLight) return 0;
+  const c = new THREE.Color(colorHex);
+  let count = 0;
+  root.traverse((mesh) => {
+    if (!mesh.isMesh || mesh.userData.isWireOverlay || mesh.userData.isLightProxy || mesh.userData.isVertexHandle) return;
+    const colAttr = ensureVertexColorAttr(mesh);
+    if (!colAttr) return;
+    for (let i = 0; i < colAttr.count; i++) colAttr.setXYZ(i, c.r, c.g, c.b);
+    colAttr.needsUpdate = true;
+    count += 1;
+  });
+  return count;
+}
+
+export function clearObjectVertexColors(root) {
+  if (!root || root.isPointLight) return 0;
+  let cleared = 0;
+  root.traverse((mesh) => {
+    if (!mesh.isMesh || mesh.userData.isWireOverlay || mesh.userData.isLightProxy || mesh.userData.isVertexHandle) return;
+    if (mesh.geometry?.getAttribute("color")) {
+      mesh.geometry.deleteAttribute("color");
+      cleared += 1;
+    }
+    const mat = mesh.userData.originalMaterial || mesh.material;
+    if (mat && mat.vertexColors) {
+      mat.vertexColors = false;
+      mat.needsUpdate = true;
+    }
+  });
+  return cleared;
+}
+
+/**
+ * Joins one or more scene objects (including multi-part rigged groups) into a single world-merged Mesh,
+ * preserving each part's base color via baked vertex colors.
+ */
+export function joinObjectsIntoMesh(objects, outName = "Joined_Mesh") {
+  const valid = (objects || []).filter((o) => o && !o.isPointLight);
+  if (valid.length === 0) throw new Error("No mesh objects selected to join.");
+
+  const pos = [];
+  const norm = [];
+  const uv = [];
+  const col = [];
+  const p = new THREE.Vector3();
+  const n = new THREE.Vector3();
+  const normMat = new THREE.Matrix3();
+  const partColor = new THREE.Color();
+
+  for (const obj of valid) {
+    obj.updateMatrixWorld(true);
+    obj.traverse((child) => {
+      if (!child.isMesh || child.userData.isWireOverlay || child.userData.isLightProxy || child.userData.isVertexHandle) return;
+      const g = child.geometry;
+      const pAttr = g?.getAttribute("position");
+      if (!pAttr) return;
+      const nAttr = g.getAttribute("normal");
+      const uAttr = g.getAttribute("uv");
+      const cAttr = g.getAttribute("color");
+      const idx = g.getIndex();
+      normMat.getNormalMatrix(child.matrixWorld);
+
+      const mat = child.userData.originalMaterial || child.material;
+      partColor.copy(mat?.color || new THREE.Color(0xffffff));
+
+      const triCount = idx ? Math.floor(idx.count / 3) : Math.floor(pAttr.count / 3);
+      for (let t = 0; t < triCount; t++) {
+        for (let k = 0; k < 3; k++) {
+          const vi = idx ? idx.getX(t * 3 + k) : t * 3 + k;
+          p.fromBufferAttribute(pAttr, vi).applyMatrix4(child.matrixWorld);
+          pos.push(p.x, p.y, p.z);
+
+          if (nAttr) {
+            n.fromBufferAttribute(nAttr, vi).applyMatrix3(normMat).normalize();
+            norm.push(n.x, n.y, n.z);
+          } else {
+            norm.push(0, 1, 0);
+          }
+
+          if (uAttr) uv.push(uAttr.getX(vi), uAttr.getY(vi));
+          else uv.push(0, 0);
+
+          if (cAttr) {
+            col.push(cAttr.getX(vi) * partColor.r, cAttr.getY(vi) * partColor.g, cAttr.getZ(vi) * partColor.b);
+          } else {
+            col.push(partColor.r, partColor.g, partColor.b);
+          }
+        }
+      }
+    });
+  }
+
+  if (pos.length === 0) throw new Error("Selected objects contain no triangle geometry.");
+
+  const outGeo = new THREE.BufferGeometry();
+  outGeo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  outGeo.setAttribute("normal", new THREE.Float32BufferAttribute(norm, 3));
+  outGeo.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+  outGeo.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
+  outGeo.computeBoundingBox();
+  const center = outGeo.boundingBox.getCenter(new THREE.Vector3());
+  outGeo.translate(-center.x, -center.y, -center.z);
+  outGeo.computeBoundingSphere();
+
+  const outMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    vertexColors: true,
+    roughness: 0.55,
+    metalness: 0.1,
+  });
+  const mesh = new THREE.Mesh(outGeo, outMat);
+  mesh.name = outName;
+  mesh.position.copy(center);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  mesh.userData.originalMaterial = outMat;
+  initBaseGeometryData(mesh);
+  return mesh;
+}

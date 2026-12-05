@@ -128,8 +128,13 @@
               <MenuItem Header="Modular Sword" Tag="sword" Click="AddPrefab_Click" Foreground="#111827" />
               <MenuItem Header="Stylized Tree" Tag="tree" Click="AddPrefab_Click" Foreground="#111827" />
               <MenuItem Header="Stylized Rock" Tag="rock" Click="AddPrefab_Click" Foreground="#111827" />
-              <MenuItem Header="Potion Flask (Lathe)" Tag="potion" Click="AddPrefab_Click" Foreground="#111827" />
-              <MenuItem Header="Image to 3D Relief (.png/.jpg)" Click="ImageToRelief_Click" Foreground="#111827" />
+              <MenuItem Header="Lathe: Potion Flask" Tag="potion" Click="AddPrefab_Click" Foreground="#111827" />
+              <MenuItem Header="Lathe: Vase" Tag="vase" Click="AddPrefab_Click" Foreground="#111827" />
+              <MenuItem Header="Lathe: Goblet" Tag="goblet" Click="AddPrefab_Click" Foreground="#111827" />
+              <MenuItem Header="Lathe: Pillar" Tag="pillar" Click="AddPrefab_Click" Foreground="#111827" />
+              <MenuItem Header="Lathe: Chess Pawn" Tag="pawn" Click="AddPrefab_Click" Foreground="#111827" />
+              <Separator />
+              <MenuItem Header="AI Prompt / Image to 3D (.GLB)..." Click="OpenAiDialog_Click" Foreground="#111827" />
               <Separator />
               <MenuItem Header="Cube" Tag="cube" Click="AddPrimitive_Click" Foreground="#111827" />
               <MenuItem Header="UV Sphere" Tag="sphere" Click="AddPrimitive_Click" Foreground="#111827" />
@@ -442,9 +447,28 @@
                         <Button x:Name="BtnFlipNorm" Content="Flip Normals" Click="FlipNormals_Click" Style="{StaticResource FlatBtn}" Margin="3,0,0,0" />
                       </UniformGrid>
                       <UniformGrid Columns="2" Margin="0,0,0,6">
-                        <Button x:Name="BtnCenterPivot" Content="Center Pivot" Click="CenterPivot_Click" Style="{StaticResource FlatBtn}" Margin="0,0,3,0" />
-                        <Button x:Name="BtnNormalizeScale" Content="Normalize 1.70m" Click="NormalizeScale_Click" Style="{StaticResource FlatBtn}" Margin="3,0,0,0" />
+                        <Button x:Name="BtnCenterPivot" Content="Center Pivot" Click="CenterPivot_Click" Style="{StaticResource FlatBtn}" Margin="0,0,3,4" />
+                        <Button x:Name="BtnNormalizeScale" Content="Normalize 1.70m" Click="NormalizeScale_Click" Style="{StaticResource FlatBtn}" Margin="3,0,0,4" />
+                        <Button x:Name="BtnAutoUv" Content="Auto Box UV" Click="AutoBoxUv_Click" Style="{StaticResource AccentBtn}" Margin="0,0,3,0" />
+                        <Button x:Name="BtnJoinNext" Content="Join Next Mesh" Click="JoinNextMesh_Click" Style="{StaticResource FlatBtn}" Margin="3,0,0,0" />
                       </UniformGrid>
+                      <UniformGrid Columns="2" Margin="0,0,0,6">
+                        <Button x:Name="BtnCsgUnion" Content="CSG Union" Click="CsgUnion_Click" Style="{StaticResource FlatBtn}" Margin="0,0,3,0" />
+                        <Button x:Name="BtnCsgSub" Content="CSG Subtract" Click="CsgSubtract_Click" Style="{StaticResource FlatBtn}" Margin="3,0,0,0" />
+                      </UniformGrid>
+                      <Grid Margin="0,0,0,6">
+                        <Grid.ColumnDefinitions>
+                          <ColumnDefinition Width="*" />
+                          <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <ComboBox x:Name="CmbHumanoidPose" SelectedIndex="0" Margin="0,0,4,0">
+                          <ComboBoxItem Tag="apose" Content="A-Pose (Standard)" />
+                          <ComboBoxItem Tag="tpose" Content="T-Pose (Bind)" />
+                          <ComboBoxItem Tag="idle" Content="Idle Stance" />
+                          <ComboBoxItem Tag="walk" Content="Walk Pose" />
+                        </ComboBox>
+                        <Button Grid.Column="1" Content="Set Pose" Click="ApplyPose_Click" Style="{StaticResource FlatBtn}" />
+                      </Grid>
                       <TextBlock x:Name="TxtSoftRadius" Text="Edit Soft Radius: 0.00m" FontSize="11" />
                       <Slider x:Name="SldSoftRadius" Minimum="0" Maximum="0.8" Value="0" ValueChanged="SoftRadius_Changed" Margin="0,2,0,0" />
                     </StackPanel>

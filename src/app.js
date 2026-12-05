@@ -16,14 +16,13 @@ import { renderSceneOutliner } from "./outliner.js";
 import {
   LATHE_PRESETS,
   createHumanoidBlockout,
+  applyHumanoidPose,
   createModularSword,
   createStylizedTree,
   createStylizedRock,
   createLatheMeshFromPoints,
-  buildImageReliefMesh,
-  buildSvgExtrudeGroup,
-  buildRasterCutoutExtrudeMesh,
 } from "./creators.js";
+import { performCsgBoolean } from "./csg.js";
 import { fetchAiProviderStatus, requestConceptImage, requestAi3dModel } from "./aiBridge.js";
 import {
   MAX_EDIT_VERTICES,
@@ -42,6 +41,11 @@ import {
   flipMeshNormals,
   centerMeshPivot,
   normalizeObjectHeight,
+  applyAutoBoxUvProjection,
+  paintVertexColorAtPoint,
+  fillObjectVertexColor,
+  clearObjectVertexColors,
+  joinObjectsIntoMesh,
 } from "./meshTools.js";
 import {
   downloadBlob,
@@ -87,6 +91,7 @@ const refOverlayImg = document.getElementById("refOverlayImg");
 const state = {
   lang: "id",
   mode: "object",
+  paintMode: false,
   shading: "pbr",
   matcapPreset: "redclay",
   cameraPreset: "hero",
@@ -410,7 +415,7 @@ function countObjectStats(root) {
   let hasNormal = false;
 
   root.traverse((child) => {
-    if (child.isSkinnedMesh) hasSkin = true;
+    if (child.isSkinnedMesh || child.isBone) hasSkin = true;
     if (child.isMesh && !child.userData.isWireOverlay && !child.userData.isLightProxy && !child.userData.isVertexHandle) {
       const geom = child.geometry;
       const pos = geom?.getAttribute("position");
@@ -868,6 +873,7 @@ function handleDisk3DImport(file) {
 // ==================== SELECTION, DUPLICATE, DELETE, HISTORY ====================
 function selectObject(obj) {
   if (state.mode === "edit") exitEditMode();
+  if (state.paintMode && (!obj || obj.isPointLight)) setPaintMode(false);
   state.selectedObject = obj;
 
   if (obj) {
@@ -1115,6 +1121,20 @@ function renderOutliner() {
       renderOutliner();
     },
   });
+
+  const kbSelect = document.getElementById("kitbashTargetSelect");
+  if (kbSelect) {
+    const prev = kbSelect.value;
+    kbSelect.innerHTML = "";
+    state.sceneObjects.forEach((obj, idx) => {
+      if (obj === state.selectedObject || obj.isPointLight || obj.userData.isPedestal) return;
+      const opt = document.createElement("option");
+      opt.value = String(idx);
+      opt.textContent = obj.name;
+      kbSelect.appendChild(opt);
+    });
+    if (prev) kbSelect.value = prev;
+  }
 }
 
 function getFirstEditableMeshMaterial(obj) {
@@ -1811,15 +1831,65 @@ window.addEventListener("pointerup", () => {
   inspectorResizer.classList.remove("dragging");
 });
 
-// ==================== VIEWPORT PICKING ====================
+// ==================== VIEWPORT PICKING & VERTEX PAINTING ====================
 let pointerDownPos = { x: 0, y: 0 };
+let paintStrokeActive = false;
 const raycaster = new THREE.Raycaster();
 const pointer = new THREE.Vector2();
 
-canvas.addEventListener("pointerdown", (e) => { pointerDownPos = { x: e.clientX, y: e.clientY }; });
+function setPaintMode(enabled) {
+  state.paintMode = Boolean(enabled);
+  const btn = document.getElementById("btnPaintMode");
+  if (btn) {
+    btn.classList.toggle("active", state.paintMode);
+    btn.textContent = state.paintMode
+      ? (state.lang === "en" ? "Paint Mode: ON (Click Mesh)" : "Paint Mode: AKTIF (Klik Mesh)")
+      : translate(state.lang, "btn.paintMode");
+  }
+  orbit.enabled = !state.paintMode;
+  canvas.style.cursor = state.paintMode ? "crosshair" : "default";
+}
+
+function paintMeshAtClientPos(clientX, clientY) {
+  const target = state.selectedObject;
+  if (!target || target.isPointLight) return;
+  const rect = canvas.getBoundingClientRect();
+  pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+  pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+  raycaster.setFromCamera(pointer, camera);
+
+  const meshes = [];
+  target.traverse((c) => {
+    if (c.isMesh && !c.userData.isWireOverlay && !c.userData.isVertexHandle && !c.userData.isLightProxy) meshes.push(c);
+  });
+  const hits = raycaster.intersectObjects(meshes, false);
+  if (hits.length > 0) {
+    const colorHex = document.getElementById("paintColor").value;
+    const radius = parseFloat(document.getElementById("paintRadius").value) || 0.22;
+    paintVertexColorAtPoint(hits[0].object, hits[0].point, colorHex, radius);
+  }
+}
+
+canvas.addEventListener("pointerdown", (e) => {
+  pointerDownPos = { x: e.clientX, y: e.clientY };
+  if (state.paintMode && e.button === 0 && !state.quadView) {
+    paintStrokeActive = true;
+    paintMeshAtClientPos(e.clientX, e.clientY);
+  }
+});
+
+canvas.addEventListener("pointermove", (e) => {
+  if (state.paintMode && paintStrokeActive) {
+    paintMeshAtClientPos(e.clientX, e.clientY);
+  }
+});
 
 canvas.addEventListener("pointerup", (e) => {
-  if (e.button !== 0 || state.quadView) return;
+  if (paintStrokeActive) {
+    paintStrokeActive = false;
+    return;
+  }
+  if (e.button !== 0 || state.quadView || state.paintMode) return;
   const dist = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
   if (dist > 5 || transformControls.dragging || performance.now() - lastGizmoDragEnd < 150) return;
 
@@ -2026,9 +2096,10 @@ document.querySelectorAll(".tab-btn").forEach((tab) => {
 function spawnPrefabObject(prefabKey, skipUndo = false) {
   const heightVal = Number(document.getElementById("prefabScale")?.value || 1.7);
   const detailVal = Number(document.getElementById("prefabDetail")?.value || 1.0);
+  const poseVal = document.getElementById("humanoidPoseSelect")?.value || "apose";
   let root;
   if (prefabKey === "humanoid") {
-    root = createHumanoidBlockout({ height: heightVal, bulk: detailVal, headRatio: 1.0 });
+    root = createHumanoidBlockout({ height: heightVal, bulk: detailVal, headRatio: 1.0, pose: poseVal });
   } else if (prefabKey === "sword") {
     root = createModularSword({ bladeLength: heightVal * 0.52, bladeWidth: 0.08 * detailVal, guardWidth: 0.28 * detailVal });
   } else if (prefabKey === "tree") {
@@ -2295,6 +2366,66 @@ document.getElementById("btnMeshFlipNorm").addEventListener("click", () =>
 document.getElementById("btnMeshCenterPivot").addEventListener("click", () =>
   runMeshModelingOp(centerMeshPivot, "Centered pivot to bounding box")
 );
+document.getElementById("btnMeshAutoUv").addEventListener("click", () => {
+  const obj = state.selectedObject;
+  if (!obj || obj.isPointLight) return showToast("Select a mesh object", "error");
+  if (state.mode === "edit") exitEditMode();
+  const count = applyAutoBoxUvProjection(obj, 1.0);
+  recomputeCachedSceneStats();
+  syncInspectorAll();
+  refreshEngineAndCodeIfVisible();
+  showToast(`Auto Box UV projected on ${count} mesh(es)`, "success");
+});
+
+document.getElementById("paintRadius").addEventListener("input", (e) => {
+  document.getElementById("valPaintRadius").textContent = `${Number(e.target.value).toFixed(2)}m`;
+});
+document.getElementById("btnPaintMode").addEventListener("click", () => {
+  if (!state.selectedObject || state.selectedObject.isPointLight) return showToast("Select a mesh first", "error");
+  setPaintMode(!state.paintMode);
+});
+document.getElementById("btnPaintFill").addEventListener("click", () => {
+  const obj = state.selectedObject;
+  if (!obj || obj.isPointLight) return showToast("Select a mesh first", "error");
+  fillObjectVertexColor(obj, document.getElementById("paintColor").value);
+  showToast("Filled vertex colors", "success");
+});
+document.getElementById("btnPaintClear").addEventListener("click", () => {
+  const obj = state.selectedObject;
+  if (!obj || obj.isPointLight) return showToast("Select a mesh first", "error");
+  clearObjectVertexColors(obj);
+  showToast("Cleared vertex colors", "info");
+});
+
+function runKitbashAction(kind) {
+  const objA = state.selectedObject;
+  const targetIdx = parseInt(document.getElementById("kitbashTargetSelect").value, 10);
+  const objB = Number.isInteger(targetIdx) ? state.sceneObjects[targetIdx] : null;
+  if (!objA || objA.isPointLight) return showToast("Select a mesh object first", "error");
+  if (!objB || objB === objA || objB.isPointLight) return showToast("Choose another mesh in 'Combine With'", "error");
+
+  try {
+    let resultMesh;
+    if (kind === "join") {
+      resultMesh = joinObjectsIntoMesh([objA, objB], `Joined_${String(state.objectCounter++).padStart(3, "0")}`);
+    } else {
+      resultMesh = performCsgBoolean(objA, objB, kind);
+      resultMesh.name = `${resultMesh.name}.${String(state.objectCounter++).padStart(3, "0")}`;
+      initBaseGeometryData(resultMesh);
+    }
+    resultMesh.userData.isSceneObject = true;
+    resultMesh.userData.primitiveType = kind;
+    registerSceneObject(resultMesh, { toastMsg: `Created ${resultMesh.name}` });
+    refreshEngineAndCodeIfVisible();
+  } catch (err) {
+    showToast(err?.message || "Kitbash failed", "error");
+  }
+}
+
+document.getElementById("btnKitbashJoin").addEventListener("click", () => runKitbashAction("join"));
+document.getElementById("btnCsgUnion").addEventListener("click", () => runKitbashAction("union"));
+document.getElementById("btnCsgSubtract").addEventListener("click", () => runKitbashAction("subtract"));
+document.getElementById("btnCsgIntersect").addEventListener("click", () => runKitbashAction("intersect"));
 document.getElementById("btnNormalizeScale").addEventListener("click", () => {
   const obj = state.selectedObject;
   if (!obj || obj.isPointLight) return showToast("Select a mesh object", "error");
@@ -2562,13 +2693,10 @@ function animate() {
 }
 
 function initCreateStudio() {
-  let source2dDataUrl = "";
-  let source2dImage = null;
-  let source2dSvgText = "";
-  let source2dName = "Asset_2D";
+  let aiRefDataUrl = "";
   let lathePoints = LATHE_PRESETS.potion.map((p) => ({ ...p }));
 
-  const previewImg = document.getElementById("preview2dImg");
+  const previewImg = document.getElementById("previewAiRefImg");
   const statusEl = document.getElementById("ai3dStatusText");
   const envStatusEl = document.getElementById("ai3dEnvStatus");
   const latheCanvas = document.getElementById("lathePadCanvas");
@@ -2580,7 +2708,6 @@ function initCreateStudio() {
     lCtx.clearRect(0, 0, w, h);
     lCtx.fillStyle = "#14161b";
     lCtx.fillRect(0, 0, w, h);
-    // Center axis line
     lCtx.strokeStyle = "#38bdf8";
     lCtx.lineWidth = 1.5;
     lCtx.setLineDash([4, 3]);
@@ -2670,84 +2797,34 @@ function initCreateStudio() {
     btn.addEventListener("click", () => spawnPrefabObject(btn.dataset.prefab));
   });
 
-  document.getElementById("inp2dDepth").addEventListener("input", (e) => {
-    document.getElementById("val2dDepth").textContent = `${Number(e.target.value).toFixed(2)}m`;
-  });
-  document.getElementById("inp2dRes").addEventListener("input", (e) => {
-    document.getElementById("val2dRes").textContent = e.target.value;
+  document.getElementById("btnApplyHumanoidPose").addEventListener("click", () => {
+    const target = state.selectedObject || state.sceneObjects.find((o) => o.userData.isHumanoidRig);
+    if (!target || !applyHumanoidPose(target, document.getElementById("humanoidPoseSelect").value)) {
+      return showToast("Select a rigged Humanoid Blockout first", "error");
+    }
+    snapObjectToFloor(target);
+    refreshSelectionHelpers();
+    syncInspectorAll();
+    showToast(`Applied ${target.userData.activePose.toUpperCase()} pose`, "success");
   });
 
-  const set2dPreview = (dataUrl, label) => {
-    source2dDataUrl = dataUrl;
-    source2dSvgText = "";
-    source2dName = label || "Concept_2D";
+  const setAiRefPreview = (dataUrl) => {
+    aiRefDataUrl = dataUrl;
     previewImg.src = dataUrl;
     previewImg.classList.remove("hidden");
-    const img = new Image();
-    img.onload = () => { source2dImage = img; };
-    img.src = dataUrl;
   };
 
-  document.getElementById("btnPick2dSource").addEventListener("click", () => document.getElementById("file2dTo3d").click());
-  document.getElementById("file2dTo3d").addEventListener("change", (e) => {
+  document.getElementById("btnPickAiRef").addEventListener("click", () => document.getElementById("fileAiRefImg").click());
+  document.getElementById("fileAiRefImg").addEventListener("change", (e) => {
     const file = e.target.files[0];
     if (!file) return;
-    source2dName = file.name.replace(/\.[^/.]+$/, "");
     const reader = new FileReader();
-    if (file.name.toLowerCase().endsWith(".svg")) {
-      reader.onload = () => {
-        source2dSvgText = String(reader.result || "");
-        const svgBlobUrl = URL.createObjectURL(file);
-        previewImg.src = svgBlobUrl;
-        previewImg.classList.remove("hidden");
-        showToast(`SVG ready: ${file.name}`, "success");
-      };
-      reader.readAsText(file);
-    } else {
-      reader.onload = () => {
-        set2dPreview(String(reader.result || ""), source2dName);
-        showToast(`Image ready: ${file.name}`, "success");
-      };
-      reader.readAsDataURL(file);
-    }
+    reader.onload = () => {
+      setAiRefPreview(String(reader.result || ""));
+      showToast(`AI Reference ready: ${file.name}`, "success");
+    };
+    reader.readAsDataURL(file);
     e.target.value = "";
-  });
-
-  document.getElementById("btnGenRelief").addEventListener("click", () => {
-    if (!source2dImage) return showToast("Choose a PNG/JPG image first", "error");
-    const mesh = buildImageReliefMesh(source2dImage, {
-      depth: Number(document.getElementById("inp2dDepth").value),
-      resolution: Number(document.getElementById("inp2dRes").value),
-      invert: document.getElementById("chk2dInvert").checked,
-      name: `${source2dName}_Relief`,
-    });
-    mesh.userData.isSceneObject = true;
-    mesh.userData.primitiveType = "relief";
-    if (heroCharacterObject) mesh.position.set(0.85, 0, 0);
-    snapObjectToFloor(mesh);
-    registerSceneObject(mesh, { toastMsg: `Generated 3D Relief (${mesh.name})` });
-  });
-
-  document.getElementById("btnGenCutout").addEventListener("click", () => {
-    const depth = Number(document.getElementById("inp2dDepth").value);
-    const res = Number(document.getElementById("inp2dRes").value);
-    let obj;
-    try {
-      if (source2dSvgText) {
-        obj = buildSvgExtrudeGroup(source2dSvgText, { depth, name: `${source2dName}_SVG` });
-      } else if (source2dImage) {
-        obj = buildRasterCutoutExtrudeMesh(source2dImage, { depth, grid: res, name: `${source2dName}_Cutout` });
-      } else {
-        return showToast("Choose PNG/JPG/SVG or generate a Concept image first", "error");
-      }
-      obj.userData.isSceneObject = true;
-      obj.userData.primitiveType = "cutout";
-      if (heroCharacterObject) obj.position.set(0.85, 0, 0);
-      snapObjectToFloor(obj);
-      registerSceneObject(obj, { toastMsg: `Extruded 3D Cutout (${obj.name})` });
-    } catch (err) {
-      showToast(err?.message || "Extrude failed", "error");
-    }
   });
 
   fetchAiProviderStatus().then((st) => {
@@ -2766,8 +2843,8 @@ function initCreateStudio() {
     statusEl.textContent = "Generating studio concept image via Gemini...";
     try {
       const res = await requestConceptImage(prompt, geminiKey);
-      set2dPreview(res.imageDataUrl, "AI_Concept");
-      statusEl.textContent = "Concept ready! Use 'Image to 3D' or local '3D Relief / Extrude Silhouette'.";
+      setAiRefPreview(res.imageDataUrl);
+      statusEl.textContent = "Concept ready! Click 'Image to 3D' to generate a .GLB asset.";
       showToast("Concept sheet ready", "success");
     } catch (err) {
       statusEl.textContent = `Concept error: ${err.message}`;
@@ -2781,7 +2858,7 @@ function initCreateStudio() {
     const workerUrl = document.getElementById("ai3dWorkerUrl").value.trim();
     const apiKey = document.getElementById("ai3dApiKey").value.trim();
     if (mode === "text" && !prompt) return showToast("Enter a 3D asset prompt", "error");
-    if (mode === "image" && !source2dDataUrl) return showToast("Pick a 2D image or generate a Concept Sheet first", "error");
+    if (mode === "image" && !aiRefDataUrl) return showToast("Upload a reference image or generate a Concept Sheet first", "error");
 
     statusEl.textContent = `Submitting ${mode}-to-3D job (${provider})...`;
     try {
@@ -2789,7 +2866,7 @@ function initCreateStudio() {
         provider,
         mode,
         prompt,
-        imageDataUrl: source2dDataUrl,
+        imageDataUrl: aiRefDataUrl,
         apiKey,
         workerUrl,
         onProgress: (pct) => { statusEl.textContent = `Generating 3D (${provider}): ${pct}%...`; },

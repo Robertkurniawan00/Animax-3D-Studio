@@ -1121,109 +1121,188 @@ public static class GeometryOps
             RecomputeNormalsAndBounds(rock);
             OffsetScalePart(rock, new Vec3(0f, -rock.LocalBoundsMin.Y, 0f));
         }
-        else // "potion"
+        else if (type == "vase" || type == "goblet" || type == "pillar" || type == "pawn" || type == "potion")
         {
-            var profile = new (float r, float y)[]
+            var profile = type switch
             {
-                (0f, 0f), (0.24f, 0f), (0.31f, 0.14f), (0.32f, 0.30f),
-                (0.18f, 0.50f), (0.10f, 0.64f), (0.10f, 0.82f), (0.14f, 0.88f), (0f, 0.90f)
+                "vase" => new (float r, float y)[] { (0f, 0f), (0.20f, 0f), (0.24f, 0.12f), (0.35f, 0.36f), (0.30f, 0.58f), (0.16f, 0.78f), (0.22f, 0.94f), (0f, 1.0f) },
+                "goblet" => new (float r, float y)[] { (0f, 0f), (0.24f, 0f), (0.22f, 0.06f), (0.06f, 0.14f), (0.055f, 0.44f), (0.28f, 0.66f), (0.30f, 0.96f), (0f, 0.54f) },
+                "pillar" => new (float r, float y)[] { (0f, 0f), (0.32f, 0f), (0.32f, 0.08f), (0.22f, 0.16f), (0.19f, 0.80f), (0.33f, 0.94f), (0.33f, 1.0f), (0f, 1.0f) },
+                "pawn" => new (float r, float y)[] { (0f, 0f), (0.30f, 0f), (0.28f, 0.10f), (0.14f, 0.48f), (0.19f, 0.56f), (0.09f, 0.63f), (0.17f, 0.80f), (0f, 0.98f) },
+                _ => new (float r, float y)[] { (0f, 0f), (0.24f, 0f), (0.31f, 0.14f), (0.32f, 0.30f), (0.18f, 0.50f), (0.10f, 0.64f), (0.10f, 0.82f), (0.14f, 0.88f), (0f, 0.90f) }
             };
-            node.Parts.Add(CreateLathePart(profile, 28, new Vec3(0.24f, 0.72f, 0.94f)));
+            var scaled = new List<(float r, float y)>(profile.Length);
+            foreach (var (r, py) in profile) scaled.Add((r * s, py * s));
+            node.Parts.Add(CreateLathePart(scaled, 28, new Vec3(0.24f, 0.72f, 0.94f)));
         }
 
         InitModifierBaseData(node);
         return node;
     }
 
-    public static SceneNode CreateImageReliefNode(byte[] rgba, int width, int height, string name, float depth = 0.16f, int maxGrid = 64)
+    public static bool ApplyHumanoidPose(SceneNode node, string poseKey)
     {
-        float aspect = width > 0 && height > 0 ? (float)width / height : 1f;
-        int cols = aspect >= 1f ? maxGrid : Math.Max(16, (int)MathF.Round(maxGrid * aspect));
-        int rows = aspect >= 1f ? Math.Max(16, (int)MathF.Round(maxGrid / aspect)) : maxGrid;
+        if (node.PrimitiveType != "humanoid") return false;
+        var (bMin, bMax) = node.ComputeWorldBounds();
+        float curH = Math.Clamp((bMax - bMin).Y / MathF.Max(0.1f, node.Scale.Y), 0.5f, 2.5f);
+        float s = curH / 1.7f;
 
-        float widthM = aspect >= 1f ? 1.1f : 1.1f * aspect;
-        float heightM = aspect >= 1f ? 1.1f / aspect : 1.1f;
-        const float baseThick = 0.03f;
-
-        var pos = new List<float>(cols * rows * 6);
-        var uv = new List<float>(cols * rows * 4);
-        var idx = new List<uint>(cols * rows * 12);
-
-        float HeightAt(int gx, int gz)
+        var posed = CreatePrefabNode("humanoid", node.Name, curH);
+        float armAngle = poseKey switch
         {
-            int sx = Math.Clamp((int)((gx / (float)(cols - 1)) * (width - 1)), 0, width - 1);
-            int sy = Math.Clamp((int)((gz / (float)(rows - 1)) * (height - 1)), 0, height - 1);
-            int p = (sy * width + sx) * 4;
-            float a = rgba[p + 3] / 255f;
-            float lum = (0.299f * rgba[p] + 0.587f * rgba[p + 1] + 0.114f * rgba[p + 2]) / 255f;
-            return baseThick + lum * a * depth;
+            "tpose" => 1.48f,
+            "idle" => 0.18f,
+            "walk" => 0.35f,
+            _ => 0.55f // "apose"
+        };
+        float armFwd = poseKey == "walk" ? 0.28f : 0f;
+
+        // Re-pose arm parts (indices 5..12) around shoulder Y = 1.32*s cleanly
+        var armY = 1.32f * s;
+        posed.Parts.Clear();
+        var baseBody = CreatePrefabNode("humanoid", node.Name, curH);
+        for (int i = 0; i < 4; i++) posed.Parts.Add(baseBody.Parts[i]);
+
+        var tunic = new Vec3(0.25f, 0.43f, 0.65f);
+        var skin = new Vec3(0.89f, 0.71f, 0.60f);
+        var pants = new Vec3(0.17f, 0.20f, 0.27f);
+        var boots = new Vec3(0.12f, 0.14f, 0.17f);
+
+        foreach (float sx in new[] { 1f, -1f })
+        {
+            float armX = 0.23f * sx * s;
+            float dxUpper = MathF.Sin(armAngle) * 0.15f * sx * s;
+            float dyUpper = -MathF.Cos(armAngle) * 0.15f * s;
+            float dxFore = MathF.Sin(armAngle) * 0.42f * sx * s;
+            float dyFore = -MathF.Cos(armAngle) * 0.42f * s;
+            float dzShift = sx * armFwd * s;
+
+            posed.Parts.Add(OffsetScalePart(CreateSpherePart(0.058f * s, 12, 8, tunic), new Vec3(armX, armY, 0f)));
+            posed.Parts.Add(OffsetScalePart(CreateCylinderPart(0.048f * s, 0.042f * s, 0.27f * s, 10, tunic), new Vec3(armX + dxUpper, armY + dyUpper, dzShift * 0.4f), null, armAngle * sx));
+            posed.Parts.Add(OffsetScalePart(CreateCylinderPart(0.040f * s, 0.032f * s, 0.25f * s, 10, skin), new Vec3(armX + dxFore, armY + dyFore, dzShift), null, armAngle * sx));
+            posed.Parts.Add(OffsetScalePart(CreateBoxPart(0.055f * s, 0.09f * s, 0.04f * s, 1, skin), new Vec3(armX + dxFore * 1.32f, armY + dyFore * 1.32f, dzShift * 1.1f), null, armAngle * sx));
+
+            float legX = 0.095f * sx * s;
+            float legZ = poseKey == "walk" ? -sx * 0.16f * s : 0f;
+            posed.Parts.Add(OffsetScalePart(CreateCylinderPart(0.068f * s, 0.054f * s, 0.39f * s, 12, pants), new Vec3(legX, 0.59f * s, legZ * 0.5f)));
+            posed.Parts.Add(OffsetScalePart(CreateCylinderPart(0.052f * s, 0.038f * s, 0.37f * s, 12, pants), new Vec3(legX, 0.23f * s, legZ)));
+            posed.Parts.Add(OffsetScalePart(CreateBoxPart(0.085f * s, 0.07f * s, 0.19f * s, 1, boots), new Vec3(legX, 0.035f * s, 0.045f * s + legZ)));
         }
 
-        for (int pass = 0; pass < 2; pass++)
+        node.Parts.Clear();
+        foreach (var p in posed.Parts) node.Parts.Add(p);
+        InitModifierBaseData(node);
+        return true;
+    }
+
+    public static bool AutoBoxUvNode(SceneNode node, float tileScale = 1.0f)
+    {
+        if (node.IsPointLight || node.Parts.Count == 0) return false;
+        foreach (var part in node.Parts)
         {
-            for (int iz = 0; iz < rows; iz++)
+            part.RecomputeBounds();
+            Vec3 min = part.LocalBoundsMin;
+            Vec3 size = part.LocalBoundsMax - min;
+            float invSpan = tileScale / MathF.Max(size.X, MathF.Max(size.Y, MathF.Max(size.Z, 1e-4f)));
+
+            float[] srcPos = part.Positions;
+            float[] srcNorm = part.Normals;
+            uint[] idx = part.Indices;
+            int triVerts = (idx.Length / 3) * 3;
+            if (triVerts == 0) continue;
+
+            var newPos = new float[triVerts * 3];
+            var newNorm = new float[triVerts * 3];
+            var newUv = new float[triVerts * 2];
+            var newIdx = new uint[triVerts];
+
+            for (int t = 0; t + 2 < idx.Length; t += 3)
             {
-                float v = 1f - (float)iz / (rows - 1);
-                float z = ((float)iz / (rows - 1) - 0.5f) * heightM;
-                for (int ix = 0; ix < cols; ix++)
+                int i0 = (int)idx[t], i1 = (int)idx[t + 1], i2 = (int)idx[t + 2];
+                Vec3 p0 = new(srcPos[i0 * 3], srcPos[i0 * 3 + 1], srcPos[i0 * 3 + 2]);
+                Vec3 p1 = new(srcPos[i1 * 3], srcPos[i1 * 3 + 1], srcPos[i1 * 3 + 2]);
+                Vec3 p2 = new(srcPos[i2 * 3], srcPos[i2 * 3 + 1], srcPos[i2 * 3 + 2]);
+                Vec3 fn = Vec3.Cross(p1 - p0, p2 - p0);
+                float ax = MathF.Abs(fn.X), ay = MathF.Abs(fn.Y), az = MathF.Abs(fn.Z);
+
+                int[] cornerIds = { i0, i1, i2 };
+                for (int k = 0; k < 3; k++)
                 {
-                    float u = (float)ix / (cols - 1);
-                    float x = (u - 0.5f) * widthM;
-                    pos.Add(x); pos.Add(pass == 0 ? HeightAt(ix, iz) : 0f); pos.Add(z);
-                    uv.Add(u); uv.Add(v);
+                    int outV = t + k;
+                    int srcV = cornerIds[k];
+                    float px = srcPos[srcV * 3], py = srcPos[srcV * 3 + 1], pz = srcPos[srcV * 3 + 2];
+                    newPos[outV * 3] = px; newPos[outV * 3 + 1] = py; newPos[outV * 3 + 2] = pz;
+                    if (srcNorm.Length > srcV * 3 + 2)
+                    {
+                        newNorm[outV * 3] = srcNorm[srcV * 3];
+                        newNorm[outV * 3 + 1] = srcNorm[srcV * 3 + 1];
+                        newNorm[outV * 3 + 2] = srcNorm[srcV * 3 + 2];
+                    }
+                    float vx = (px - min.X) * invSpan;
+                    float vy = (py - min.Y) * invSpan;
+                    float vz = (pz - min.Z) * invSpan;
+                    if (ax >= ay && ax >= az) { newUv[outV * 2] = vz; newUv[outV * 2 + 1] = vy; }
+                    else if (ay >= ax && ay >= az) { newUv[outV * 2] = vx; newUv[outV * 2 + 1] = vz; }
+                    else { newUv[outV * 2] = vx; newUv[outV * 2 + 1] = vy; }
+                    newIdx[outV] = (uint)outV;
                 }
             }
-        }
 
-        int topN = cols * rows;
-        for (int iz = 0; iz < rows - 1; iz++)
-        {
-            for (int ix = 0; ix < cols - 1; ix++)
-            {
-                uint a = (uint)(iz * cols + ix), b = a + 1, c = a + (uint)cols, d = c + 1;
-                idx.Add(a); idx.Add(c); idx.Add(b);
-                idx.Add(b); idx.Add(c); idx.Add(d);
-
-                uint ba = (uint)topN + a, bb = (uint)topN + b, bc = (uint)topN + c, bd = (uint)topN + d;
-                idx.Add(ba); idx.Add(bb); idx.Add(bc);
-                idx.Add(bb); idx.Add(bd); idx.Add(bc);
-            }
+            part.Positions = newPos;
+            part.Normals = newNorm;
+            part.Uvs = newUv;
+            part.Indices = newIdx;
+            RecomputeNormalsAndBounds(part);
         }
-        for (int ix = 0; ix < cols - 1; ix++)
-        {
-            uint t0 = (uint)ix, t1 = t0 + 1, b0 = (uint)topN + t0, b1 = (uint)topN + t1;
-            idx.Add(t0); idx.Add(t1); idx.Add(b0); idx.Add(t1); idx.Add(b1); idx.Add(b0);
-            uint tr0 = (uint)((rows - 1) * cols + ix), tr1 = tr0 + 1, br0 = (uint)topN + tr0, br1 = (uint)topN + tr1;
-            idx.Add(tr0); idx.Add(br0); idx.Add(tr1); idx.Add(tr1); idx.Add(br0); idx.Add(br1);
-        }
-        for (int iz = 0; iz < rows - 1; iz++)
-        {
-            uint tl0 = (uint)(iz * cols), tl1 = (uint)((iz + 1) * cols), bl0 = (uint)topN + tl0, bl1 = (uint)topN + tl1;
-            idx.Add(tl0); idx.Add(bl0); idx.Add(tl1); idx.Add(tl1); idx.Add(bl0); idx.Add(bl1);
-            uint tr0 = (uint)(iz * cols + (cols - 1)), tr1 = (uint)((iz + 1) * cols + (cols - 1)), br0 = (uint)topN + tr0, br1 = (uint)topN + tr1;
-            idx.Add(tr0); idx.Add(tr1); idx.Add(br0); idx.Add(tr1); idx.Add(br1); idx.Add(br0);
-        }
-
-        var part = new MeshPart
-        {
-            Positions = pos.ToArray(),
-            Normals = new float[pos.Count],
-            Uvs = uv.ToArray(),
-            Indices = idx.ToArray(),
-            Material = new PbrMaterialData
-            {
-                Name = "ImageReliefMat",
-                BaseColor = new Vec3(1f, 1f, 1f),
-                Roughness = 0.55f,
-                Metallic = 0.05f,
-                DiffuseTexture = new RawImageData { Width = width, Height = height, Rgba = rgba }
-            }
-        };
-        RecomputeNormalsAndBounds(part);
-        part.Material.SnapshotOriginals();
-        var node = new SceneNode { Name = name, PrimitiveType = "relief" };
-        node.Parts.Add(part);
         InitModifierBaseData(node);
-        return node;
+        return true;
+    }
+
+    public static SceneNode JoinNodes(IReadOnlyList<SceneNode> nodes, string name)
+    {
+        var outNode = new SceneNode { Name = name, PrimitiveType = "joined" };
+        Vec3 totalMin = new(float.MaxValue, float.MaxValue, float.MaxValue);
+        Vec3 totalMax = new(float.MinValue, float.MinValue, float.MinValue);
+
+        foreach (var src in nodes)
+        {
+            if (src.IsPointLight) continue;
+            Mat4 world = src.ComputeWorldMatrix();
+            foreach (var p in src.Parts)
+            {
+                var cp = p.CloneDeep();
+                for (int i = 0; i < cp.VertexCount; i++)
+                {
+                    int o = i * 3;
+                    Vec3 wp = world.TransformPoint(new Vec3(cp.Positions[o], cp.Positions[o + 1], cp.Positions[o + 2]));
+                    cp.Positions[o] = wp.X; cp.Positions[o + 1] = wp.Y; cp.Positions[o + 2] = wp.Z;
+                    totalMin = Vec3.Min(totalMin, wp);
+                    totalMax = Vec3.Max(totalMax, wp);
+
+                    Vec3 wn = world.TransformVector(new Vec3(cp.Normals[o], cp.Normals[o + 1], cp.Normals[o + 2])).Normalized();
+                    cp.Normals[o] = wn.X; cp.Normals[o + 1] = wn.Y; cp.Normals[o + 2] = wn.Z;
+                }
+                cp.RecomputeBounds();
+                outNode.Parts.Add(cp);
+            }
+        }
+
+        if (outNode.Parts.Count == 0)
+            throw new InvalidOperationException("No valid mesh geometry found to join.");
+
+        Vec3 center = (totalMin + totalMax) * 0.5f;
+        foreach (var p in outNode.Parts)
+        {
+            for (int i = 0; i < p.VertexCount; i++)
+            {
+                p.Positions[i * 3] -= center.X;
+                p.Positions[i * 3 + 1] -= center.Y;
+                p.Positions[i * 3 + 2] -= center.Z;
+            }
+            p.RecomputeBounds();
+        }
+        outNode.Position = center;
+        InitModifierBaseData(outNode);
+        return outNode;
     }
 }

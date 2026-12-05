@@ -122,13 +122,24 @@ public partial class App : Application
             throw new InvalidOperationException("Mirror/Flip/CenterPivot failed.");
 
         var humanoid = GeometryOps.CreatePrefabNode("humanoid", "TestHumanoid");
+        if (!GeometryOps.ApplyHumanoidPose(humanoid, "tpose"))
+            throw new InvalidOperationException("Humanoid pose application failed.");
         var sword = GeometryOps.CreatePrefabNode("sword", "TestSword");
         var rock = GeometryOps.CreatePrefabNode("rock", "TestRock");
-        byte[] dummyRgba = new byte[16 * 16 * 4];
-        for (int i = 0; i < dummyRgba.Length; i += 4) { dummyRgba[i] = 200; dummyRgba[i + 1] = 180; dummyRgba[i + 2] = 160; dummyRgba[i + 3] = 255; }
-        var relief = GeometryOps.CreateImageReliefNode(dummyRgba, 16, 16, "TestRelief");
-        if (humanoid.TotalTriangles < 200 || sword.TotalTriangles < 40 || rock.TotalTriangles < 40 || relief.TotalTriangles < 100)
-            throw new InvalidOperationException("Prefab or ImageRelief verification failed.");
+        var vase = GeometryOps.CreatePrefabNode("vase", "TestVase");
+        if (humanoid.TotalTriangles < 200 || sword.TotalTriangles < 40 || rock.TotalTriangles < 40 || vase.TotalTriangles < 100)
+            throw new InvalidOperationException("Prefab verification failed.");
+
+        if (!GeometryOps.AutoBoxUvNode(cube, 1.0f))
+            throw new InvalidOperationException("AutoBoxUvNode failed.");
+
+        var boxA = GeometryOps.CreatePrimitiveNode("cube", "BoxA");
+        var boxB = GeometryOps.CreatePrimitiveNode("cube", "BoxB");
+        boxB.Position = boxA.Position + new Vec3(0.25f, 0.25f, 0.25f);
+        var csgSub = CsgOps.PerformBoolean(boxA, boxB, "subtract", "SubAB");
+        var joined = GeometryOps.JoinNodes(new[] { boxA, boxB }, "JoinAB");
+        if (csgSub.TotalTriangles < 12 || joined.TotalTriangles != boxA.TotalTriangles + boxB.TotalTriangles)
+            throw new InvalidOperationException("CSG or Join verification failed.");
 
         string tmpDir = Path.Combine(Path.GetTempPath(), "animax_native_verify_" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tmpDir);
@@ -149,6 +160,6 @@ public partial class App : Application
             Directory.Delete(tmpDir, true);
         }
 
-        Console.WriteLine($"SELF-TEST PASS | Cube={cube.TotalTriangles} tris | Humanoid={humanoid.TotalTriangles} tris | Relief={relief.TotalTriangles} tris");
+        Console.WriteLine($"SELF-TEST PASS | Cube={cube.TotalTriangles} tris | Humanoid={humanoid.TotalTriangles} tris | CSGSub={csgSub.TotalTriangles} tris | Joined={joined.TotalTriangles} tris");
     }
 }

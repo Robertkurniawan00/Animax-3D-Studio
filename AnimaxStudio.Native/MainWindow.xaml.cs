@@ -25,7 +25,8 @@ public partial class MainWindow : Window
         public string DisplayName => Node.Visible ? Node.Name : $"{Node.Name} (hidden)";
     }
 
-    private sealed record UndoSnapshot(Guid NodeId, Vec3 Pos, Vec3 Rot, Vec3 Scale);
+    private sealed record UndoSnapshot(List<SceneNode> Nodes, Guid? SelectedId);
+    private const int MaxUndoDepth = 25;
 
     private readonly List<SceneNode> _sceneNodes = new();
     private SceneNode? _heroNode;
@@ -305,48 +306,58 @@ public partial class MainWindow : Window
     }
 
     // ==================== UNDO / REDO & OBJECT OPS ====================
+    private UndoSnapshot CaptureSceneSnapshot()
+        => new(_sceneNodes.Select(n => n.CloneDeep(preserveId: true)).ToList(), _selectedNode?.Id);
+
     private void PushUndoSnapshot()
     {
-        if (_selectedNode == null) return;
-        _undoStack.Push(new UndoSnapshot(_selectedNode.Id, _selectedNode.Position, _selectedNode.RotationDeg, _selectedNode.Scale));
+        if (_sceneNodes.Count == 0) return;
+        _undoStack.Push(CaptureSceneSnapshot());
+        if (_undoStack.Count > MaxUndoDepth)
+        {
+            var trimmed = _undoStack.Take(MaxUndoDepth).Reverse().ToList();
+            _undoStack.Clear();
+            foreach (var item in trimmed) _undoStack.Push(item);
+        }
         _redoStack.Clear();
+    }
+
+    private void RestoreSceneSnapshot(UndoSnapshot snap)
+    {
+        if (ViewportHost.EditMode) ExitEditMode();
+        foreach (var old in _sceneNodes) ViewportHost.ReleaseNodeGpu(old);
+        _sceneNodes.Clear();
+        _sceneNodes.AddRange(snap.Nodes.Select(n => n.CloneDeep(preserveId: true)));
+        _pedestalNode = _sceneNodes.FirstOrDefault(n => n.IsPedestal);
+        _heroNode = _sceneNodes.FirstOrDefault(n => n.IsHeroCharacter);
+        _topoCache.Clear();
+        var nextSel = snap.SelectedId.HasValue ? _sceneNodes.FirstOrDefault(n => n.Id == snap.SelectedId.Value) : null;
+        SelectNode(nextSel ?? _sceneNodes.FirstOrDefault());
+        RefreshOutliner();
+        RefreshSceneTelemetry();
+        RefreshEngineAuditAndCode();
     }
 
     private void Undo_Click(object sender, RoutedEventArgs e)
     {
         if (_undoStack.Count == 0) { ShowToast("Nothing to Undo"); return; }
-        var snap = _undoStack.Pop();
-        var node = _sceneNodes.FirstOrDefault(n => n.Id == snap.NodeId);
-        if (node != null)
-        {
-            _redoStack.Push(new UndoSnapshot(node.Id, node.Position, node.RotationDeg, node.Scale));
-            node.Position = snap.Pos;
-            node.RotationDeg = snap.Rot;
-            node.Scale = snap.Scale;
-            SelectNode(node);
-            ShowToast("Undo");
-        }
+        _redoStack.Push(CaptureSceneSnapshot());
+        RestoreSceneSnapshot(_undoStack.Pop());
+        ShowToast("Undo");
     }
 
     private void Redo_Click(object sender, RoutedEventArgs e)
     {
         if (_redoStack.Count == 0) { ShowToast("Nothing to Redo"); return; }
-        var snap = _redoStack.Pop();
-        var node = _sceneNodes.FirstOrDefault(n => n.Id == snap.NodeId);
-        if (node != null)
-        {
-            _undoStack.Push(new UndoSnapshot(node.Id, node.Position, node.RotationDeg, node.Scale));
-            node.Position = snap.Pos;
-            node.RotationDeg = snap.Rot;
-            node.Scale = snap.Scale;
-            SelectNode(node);
-            ShowToast("Redo");
-        }
+        _undoStack.Push(CaptureSceneSnapshot());
+        RestoreSceneSnapshot(_redoStack.Pop());
+        ShowToast("Redo");
     }
 
     private void AddPrimitive_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not MenuItem { Tag: string type }) return;
+        PushUndoSnapshot();
         string label = $"{char.ToUpper(type[0])}{type[1..]}.{_objectCounter++:D3}";
         var node = GeometryOps.CreatePrimitiveNode(type, label);
         _sceneNodes.Add(node);
@@ -359,9 +370,10 @@ public partial class MainWindow : Window
     private void AddPrefab_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not MenuItem { Tag: string type }) return;
+        PushUndoSnapshot();
         string label = $"{char.ToUpper(type[0])}{type[1..]}.{_objectCounter++:D3}";
         var node = GeometryOps.CreatePrefabNode(type, label);
-        if (_heroNode != null) node.Position = new Vec3(0.95f, 0f, 0f);
+        if (_heroNode != null || _sceneNodes.Any(n => !n.IsPedestal)) node.Position = new Vec3(0.95f, 0f, 0f);
         _sceneNodes.Add(node);
         SelectNode(node);
         RefreshOutliner();
@@ -369,30 +381,28 @@ public partial class MainWindow : Window
         ShowToast($"Created {label}");
     }
 
-    private void ImageToRelief_Click(object sender, RoutedEventArgs e)
+    private void OpenAiDialog_Click(object sender, RoutedEventArgs e)
     {
-        var dlg = new OpenFileDialog
-        {
-            Title = "Choose 2D Image for 3D Relief",
-            Filter = "Images (*.png;*.jpg;*.jpeg;*.bmp)|*.png;*.jpg;*.jpeg;*.bmp"
-        };
-        if (dlg.ShowDialog() != true) return;
+        var dlg = new AiGenerateDialog { Owner = this };
+        ThemeManager.Apply(_themeConfig, dlg, persist: false);
+        if (dlg.ShowDialog() != true || dlg.ResultGlbBytes == null) return;
         try
         {
-            var img = ModelIO.DecodeImageBytes(File.ReadAllBytes(dlg.FileName));
-            if (img == null) throw new InvalidOperationException("Unsupported or unreadable image format.");
-            string name = $"{Path.GetFileNameWithoutExtension(dlg.FileName)}_Relief.{_objectCounter++:D3}";
-            var node = GeometryOps.CreateImageReliefNode(img.Rgba, img.Width, img.Height, name);
-            if (_heroNode != null) node.Position = new Vec3(0.95f, 0f, 0f);
+            PushUndoSnapshot();
+            string name = $"{dlg.ResultName}.{_objectCounter++:D3}";
+            var node = ModelIO.ImportGlbBytes(dlg.ResultGlbBytes, name);
+            GeometryOps.InitModifierBaseData(node);
+            var (bMin, _) = node.ComputeWorldBounds();
+            node.Position += new Vec3(0f, -bMin.Y, 0f);
             _sceneNodes.Add(node);
             SelectNode(node);
             RefreshOutliner();
             RefreshSceneTelemetry();
-            ShowToast($"Created 3D Relief: {name}");
+            ShowToast($"Loaded {name}");
         }
         catch (Exception ex)
         {
-            MessageBox.Show($"Image-to-3D failed:\n{ex.Message}", "Animax 3D Studio", MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show($"Failed to load AI .GLB:\n{ex.Message}", "Animax 3D Studio", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 
@@ -403,42 +413,10 @@ public partial class MainWindow : Window
             ShowToast("Select a prop/light to duplicate");
             return;
         }
-        var copy = new SceneNode
-        {
-            Name = $"{_selectedNode.Name}_Copy",
-            Position = _selectedNode.Position + new Vec3(0.45f, 0f, 0f),
-            RotationDeg = _selectedNode.RotationDeg,
-            Scale = _selectedNode.Scale,
-            IsPointLight = _selectedNode.IsPointLight,
-            LightColor = _selectedNode.LightColor,
-            LightIntensity = _selectedNode.LightIntensity,
-            PrimitiveType = _selectedNode.PrimitiveType,
-        };
-        foreach (var p in _selectedNode.Parts)
-        {
-            var cp = new MeshPart
-            {
-                Positions = (float[])p.Positions.Clone(),
-                Normals = (float[])p.Normals.Clone(),
-                Uvs = (float[])p.Uvs.Clone(),
-                Indices = (uint[])p.Indices.Clone(),
-                Material = new PbrMaterialData
-                {
-                    Name = p.Material.Name,
-                    BaseColor = p.Material.BaseColor,
-                    Roughness = p.Material.Roughness,
-                    Metallic = p.Material.Metallic,
-                    Emissive = p.Material.Emissive,
-                    DoubleSided = p.Material.DoubleSided,
-                    DiffuseTexture = p.Material.DiffuseTexture,
-                    NormalTexture = p.Material.NormalTexture,
-                    MetallicRoughnessTexture = p.Material.MetallicRoughnessTexture
-                }
-            };
-            cp.Material.SnapshotOriginals();
-            cp.RecomputeBounds();
-            copy.Parts.Add(cp);
-        }
+        PushUndoSnapshot();
+        var copy = _selectedNode.CloneDeep(preserveId: false);
+        copy.Name = $"{_selectedNode.Name}_Copy";
+        copy.Position += new Vec3(0.45f, 0f, 0f);
         GeometryOps.InitModifierBaseData(copy);
         _sceneNodes.Add(copy);
         SelectNode(copy);
@@ -449,11 +427,12 @@ public partial class MainWindow : Window
 
     private void Delete_Click(object sender, RoutedEventArgs e)
     {
-        if (_selectedNode == null || _selectedNode == _heroNode)
+        if (_selectedNode == null || _selectedNode == _heroNode || _selectedNode.IsPedestal)
         {
-            ShowToast("Hero character cannot be deleted");
+            ShowToast("Protected object cannot be deleted");
             return;
         }
+        PushUndoSnapshot();
         var target = _selectedNode;
         ViewportHost.ReleaseNodeGpu(target);
         _sceneNodes.Remove(target);
@@ -792,6 +771,7 @@ public partial class MainWindow : Window
     private void Decimate_Click(object sender, RoutedEventArgs e)
     {
         if (_selectedNode == null || _selectedNode.IsPointLight) { ShowToast("Select a mesh first"); return; }
+        PushUndoSnapshot();
         int done = GeometryOps.DecimateNode(_selectedNode, (float)SldLodRatio.Value);
         if (done > 0)
         {
@@ -805,6 +785,7 @@ public partial class MainWindow : Window
     private void RestoreLod_Click(object sender, RoutedEventArgs e)
     {
         if (_selectedNode == null) return;
+        PushUndoSnapshot();
         int restored = GeometryOps.RestoreOriginalLod(_selectedNode);
         if (restored > 0)
         {
@@ -832,6 +813,7 @@ public partial class MainWindow : Window
             return;
         }
         if (ViewportHost.EditMode) ExitEditMode();
+        PushUndoSnapshot();
         if (!op(_selectedNode)) { ShowToast(failMsg); return; }
         _topoCache.Remove(_selectedNode.Id);
         SyncTransformInputs();
@@ -839,6 +821,48 @@ public partial class MainWindow : Window
         RefreshSceneTelemetry();
         RefreshEngineAuditAndCode();
         ShowToast(okMsg);
+    }
+
+    private void AutoBoxUv_Click(object sender, RoutedEventArgs e)
+        => RunNativeMeshEdit(n => GeometryOps.AutoBoxUvNode(n, 1.0f), "Applied Auto Box UV Projection", "Select a mesh first");
+
+    private void ApplyPose_Click(object sender, RoutedEventArgs e)
+    {
+        string poseKey = (CmbHumanoidPose.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "apose";
+        RunNativeMeshEdit(n => GeometryOps.ApplyHumanoidPose(n, poseKey), $"Applied {poseKey.ToUpper()} pose", "Select a Humanoid Blockout first");
+    }
+
+    private void JoinNextMesh_Click(object sender, RoutedEventArgs e) => RunKitbashNative("join");
+    private void CsgUnion_Click(object sender, RoutedEventArgs e) => RunKitbashNative("union");
+    private void CsgSubtract_Click(object sender, RoutedEventArgs e) => RunKitbashNative("subtract");
+
+    private void RunKitbashNative(string kind)
+    {
+        var nodeA = _selectedNode;
+        var nodeB = _sceneNodes.FirstOrDefault(n => n != nodeA && !n.IsPointLight && !n.IsPedestal);
+        if (nodeA == null || nodeA.IsPointLight || nodeB == null)
+        {
+            ShowToast("Need at least two non-pedestal mesh objects in scene");
+            return;
+        }
+        try
+        {
+            PushUndoSnapshot();
+            string name = $"{kind.ToUpperInvariant()}_{_objectCounter++:D3}";
+            SceneNode created = kind == "join"
+                ? GeometryOps.JoinNodes(new[] { nodeA, nodeB }, name)
+                : CsgOps.PerformBoolean(nodeA, nodeB, kind, name);
+            _sceneNodes.Add(created);
+            SelectNode(created);
+            RefreshOutliner();
+            RefreshSceneTelemetry();
+            RefreshEngineAuditAndCode();
+            ShowToast($"Created {created.Name}");
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"Kitbash error: {ex.Message}");
+        }
     }
 
     private void Subdivide_Click(object sender, RoutedEventArgs e)
