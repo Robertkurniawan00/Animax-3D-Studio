@@ -132,15 +132,17 @@
         <button type="button" id="sheetBtn" class="btn btn-ghost hide-md" data-i18n="btn.sheet" title="Render 4-in-1 Model Sheet 1920×1080">4-in-1 Sheet</button>
         <button type="button" id="recordBtn" class="btn btn-ghost hide-sm">Rec 360°</button>
         <button type="button" id="captureBtn" class="btn btn-primary" data-i18n="btn.capture">Capture PNG</button>
-        <button type="button" id="themeBtn" class="btn btn-ghost" title="Customize UI Theme &amp; Colors">
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
+        <div class="header-divider hide-sm"></div>
+        <button type="button" id="themeBtn" class="btn btn-ghost icon-topbar-btn" title="Customize UI Theme &amp; Colors">
+          <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8">
             <circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/>
             <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.9 0 1.6-.7 1.6-1.6 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.6 1.6-1.6H16c3.3 0 6-2.7 6-6 0-4.9-4.5-8.6-10-8.6z"/>
           </svg>
         </button>
-        <button type="button" id="helpBtn" class="btn btn-ghost hide-sm" title="Keyboard Shortcuts (?)">?</button>
-        <button type="button" id="toggleSidebarBtn" class="btn btn-ghost show-mobile" title="Inspector">
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
+        <button type="button" id="cmdBtn" class="btn btn-ghost icon-topbar-btn hide-sm" title="Command Palette (Ctrl+K)">⌘K</button>
+        <button type="button" id="helpBtn" class="btn btn-ghost icon-topbar-btn hide-sm" title="Keyboard Shortcuts (?)">?</button>
+        <button type="button" id="toggleSidebarBtn" class="btn btn-ghost icon-topbar-btn show-mobile" title="Inspector">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8">
             <path d="M4 6h16M4 12h16M4 18h16" />
           </svg>
         </button>
@@ -165,6 +167,9 @@
         </button>
         <button type="button" data-tool="scale" class="tool-btn" title="Scale (S)">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
+        </button>
+        <button type="button" id="btnSpaceToggle" class="tool-btn" title="Transform Space: World / Local">
+          <span class="tool-mini" id="labelSpaceShort">WLD</span>
         </button>
 
         <div class="tool-sep"></div>
@@ -241,9 +246,9 @@
 
         <div id="editModeBanner" class="edit-banner hidden">
           <span data-i18n="banner.edit">Edit Mode: Klik titik oranye untuk menggeser vertex</span>
-          <label style="display:inline-flex;align-items:center;gap:5px;margin-left:8px;">
+          <label class="edit-soft-wrap">
             <span data-i18n="edit.softRadius">Soft Radius</span>
-            <input type="range" id="softEditRadius" min="0" max="0.8" step="0.05" value="0" style="width:76px;" />
+            <input type="range" id="softEditRadius" min="0" max="0.8" step="0.05" value="0" />
             <code id="valSoftRadius">0.00m</code>
           </label>
           <button type="button" id="btnExitEdit">Done (Tab)</button>
@@ -284,6 +289,7 @@
             <span data-i18n="panel.outliner">Scene Outliner</span>
             <span id="outlinerCount" class="count-pill">0</span>
           </div>
+          <input type="search" id="outlinerSearch" class="outliner-search" placeholder="Filter scene..." autocomplete="off" />
           <div id="outlinerList" class="outliner-list"></div>
         </div>
 
@@ -300,81 +306,87 @@
           <!-- TAB 0: CREATE 3D (PREFABS, RIG POSE, LATHE & AI 3D) -->
           <div id="tab-create" class="tab-panel hidden">
             <div class="stack">
-              <div class="card-mini">
-                <h3 data-i18n="sec.prefabs">Parametric Prefab Library</h3>
-                <div class="slider-group">
-                  <div class="row-between"><span data-i18n="crt.scale">Tinggi / Skala</span><code id="valPrefabScale">1.70m</code></div>
-                  <input type="range" id="prefabScale" min="0.5" max="2.5" step="0.05" value="1.7" />
-                </div>
-                <div class="slider-group">
-                  <div class="row-between"><span data-i18n="crt.detail">Proporsi / Detail</span><code id="valPrefabDetail">1.00</code></div>
-                  <input type="range" id="prefabDetail" min="0.7" max="1.6" step="0.05" value="1.0" />
-                </div>
-                <div class="preset-grid">
-                  <button type="button" class="btn-sub accent" data-prefab="humanoid" data-i18n="prefab.humanoid">Humanoid Rig</button>
-                  <button type="button" class="btn-sub accent" data-prefab="sword" data-i18n="prefab.sword">Modular Sword</button>
-                  <button type="button" class="btn-sub" data-prefab="tree" data-i18n="prefab.tree">Stylized Tree</button>
-                  <button type="button" class="btn-sub" data-prefab="rock" data-i18n="prefab.rock">Stylized Rock</button>
-                </div>
-                <div class="row-between" style="margin-top:2px;">
-                  <select id="humanoidPoseSelect" class="select-full">
-                    <option value="apose">A-Pose (Standard)</option>
-                    <option value="tpose">T-Pose (Rig Bind)</option>
-                    <option value="idle">Idle Stance</option>
-                    <option value="walk">Walk Pose</option>
-                  </select>
-                  <button type="button" id="btnApplyHumanoidPose" class="btn-sub" data-i18n="btn.applyPose">Set Pose</button>
-                </div>
-              </div>
-
-              <div class="card-mini">
-                <h3 data-i18n="sec.lathe">2D Lathe / Revolve 360°</h3>
-                <div class="preset-grid three">
-                  <button type="button" class="chip active" data-lathe-preset="potion">Potion</button>
-                  <button type="button" class="chip" data-lathe-preset="vase">Vase</button>
-                  <button type="button" class="chip" data-lathe-preset="goblet">Goblet</button>
-                  <button type="button" class="chip" data-lathe-preset="pillar">Pillar</button>
-                  <button type="button" class="chip" data-lathe-preset="pawn">Pawn</button>
-                </div>
-                <canvas id="lathePadCanvas" class="lathe-pad" width="240" height="130" title="Draw half profile (center axis on left)"></canvas>
-                <div class="btn-row">
-                  <button type="button" id="btnGenLathe" class="btn-sub accent" data-i18n="btn.genLathe">Bangun 3D Lathe</button>
-                  <button type="button" id="btnClearLathe" class="btn-sub" data-i18n="btn.clearLathe">Reset Kurva</button>
-                </div>
-              </div>
-
-              <div class="card-mini">
-                <h3 data-i18n="sec.ai3d">AI Prompt / Image to 3D (.GLB)</h3>
-                <div id="ai3dEnvStatus" class="muted-label">Provider: Remote Worker / Meshy / Tripo</div>
-                <div class="field-group">
-                  <label data-i18n="crt.promptLbl">Prompt 3D Asset</label>
-                  <textarea id="ai3dPrompt" class="text-input" rows="2" placeholder="e.g. stylized glowing crystal sword, low poly game asset"></textarea>
-                </div>
-                <div class="field-group">
-                  <label data-i18n="crt.providerLbl">Backend Provider</label>
-                  <select id="ai3dProvider" class="select-full">
-                    <option value="worker">Self-Hosted GPU Worker (Hunyuan3D-2)</option>
-                    <option value="meshy">Meshy API v2</option>
-                    <option value="tripo">Tripo3D API v2</option>
-                  </select>
-                </div>
-                <button type="button" id="btnPickAiRef" class="btn-sub" data-i18n="btn.pickAiRef">Upload Gambar Referensi AI</button>
-                <img id="previewAiRefImg" class="preview-ai-ref hidden" alt="AI Reference Preview" />
-                <details class="mini-details">
-                  <summary data-i18n="crt.keys">API Keys &amp; Worker URL (Session Only)</summary>
-                  <div class="stack" style="margin-top:6px;">
-                    <input type="text" id="ai3dWorkerUrl" class="text-input" placeholder="Worker URL (http://host:7860)" />
-                    <input type="password" id="ai3dApiKey" class="text-input" placeholder="Meshy / Tripo API Key" />
-                    <input type="password" id="ai3dGeminiKey" class="text-input" placeholder="Gemini API Key (Optional Concept Sheet)" />
+              <details class="card-mini" open>
+                <summary data-i18n="sec.prefabs">Parametric Prefab Library</summary>
+                <div class="sec-body">
+                  <div class="slider-group">
+                    <div class="row-between"><span data-i18n="crt.scale">Tinggi / Skala</span><code id="valPrefabScale">1.70m</code></div>
+                    <input type="range" id="prefabScale" min="0.5" max="2.5" step="0.05" value="1.7" />
                   </div>
-                </details>
-                <button type="button" id="btnAiConcept" class="btn-sub" data-i18n="btn.aiConcept">1. Buat Concept Sheet (Gemini)</button>
-                <div class="btn-row">
-                  <button type="button" id="btnAiTextTo3d" class="btn-sub accent" data-i18n="btn.aiText3d">2. Text to 3D</button>
-                  <button type="button" id="btnAiImageTo3d" class="btn-sub accent" data-i18n="btn.aiImg3d">Image to 3D</button>
+                  <div class="slider-group">
+                    <div class="row-between"><span data-i18n="crt.detail">Proporsi / Detail</span><code id="valPrefabDetail">1.00</code></div>
+                    <input type="range" id="prefabDetail" min="0.7" max="1.6" step="0.05" value="1.0" />
+                  </div>
+                  <div class="preset-grid">
+                    <button type="button" class="btn-sub accent" data-prefab="humanoid" data-i18n="prefab.humanoid">Humanoid Rig</button>
+                    <button type="button" class="btn-sub accent" data-prefab="sword" data-i18n="prefab.sword">Modular Sword</button>
+                    <button type="button" class="btn-sub" data-prefab="tree" data-i18n="prefab.tree">Stylized Tree</button>
+                    <button type="button" class="btn-sub" data-prefab="rock" data-i18n="prefab.rock">Stylized Rock</button>
+                  </div>
+                  <div class="row-between">
+                    <select id="humanoidPoseSelect" class="select-full">
+                      <option value="apose">A-Pose (Standard)</option>
+                      <option value="tpose">T-Pose (Rig Bind)</option>
+                      <option value="idle">Idle Stance</option>
+                      <option value="walk">Walk Pose</option>
+                    </select>
+                    <button type="button" id="btnApplyHumanoidPose" class="btn-sub" data-i18n="btn.applyPose">Set Pose</button>
+                  </div>
                 </div>
-                <div id="ai3dStatusText" class="note-box">Ready. Use Prefabs / Lathe offline, or connect a Worker / API key.</div>
-              </div>
+              </details>
+
+              <details class="card-mini" open>
+                <summary data-i18n="sec.lathe">2D Lathe / Revolve 360°</summary>
+                <div class="sec-body">
+                  <div class="preset-grid three">
+                    <button type="button" class="chip active" data-lathe-preset="potion">Potion</button>
+                    <button type="button" class="chip" data-lathe-preset="vase">Vase</button>
+                    <button type="button" class="chip" data-lathe-preset="goblet">Goblet</button>
+                    <button type="button" class="chip" data-lathe-preset="pillar">Pillar</button>
+                    <button type="button" class="chip" data-lathe-preset="pawn">Pawn</button>
+                  </div>
+                  <canvas id="lathePadCanvas" class="lathe-pad" width="240" height="130" title="Draw half profile (center axis on left)"></canvas>
+                  <div class="btn-row">
+                    <button type="button" id="btnGenLathe" class="btn-sub accent" data-i18n="btn.genLathe">Bangun 3D Lathe</button>
+                    <button type="button" id="btnClearLathe" class="btn-sub" data-i18n="btn.clearLathe">Reset Kurva</button>
+                  </div>
+                </div>
+              </details>
+
+              <details class="card-mini">
+                <summary data-i18n="sec.ai3d">AI Prompt / Image to 3D (.GLB)</summary>
+                <div class="sec-body">
+                  <div id="ai3dEnvStatus" class="muted-label">Provider: Remote Worker / Meshy / Tripo</div>
+                  <div class="field-group">
+                    <label data-i18n="crt.promptLbl">Prompt 3D Asset</label>
+                    <textarea id="ai3dPrompt" class="text-input" rows="2" placeholder="e.g. stylized glowing crystal sword, low poly game asset"></textarea>
+                  </div>
+                  <div class="field-group">
+                    <label data-i18n="crt.providerLbl">Backend Provider</label>
+                    <select id="ai3dProvider" class="select-full">
+                      <option value="worker">Self-Hosted GPU Worker (Hunyuan3D-2)</option>
+                      <option value="meshy">Meshy API v2</option>
+                      <option value="tripo">Tripo3D API v2</option>
+                    </select>
+                  </div>
+                  <button type="button" id="btnPickAiRef" class="btn-sub" data-i18n="btn.pickAiRef">Upload Gambar Referensi AI</button>
+                  <img id="previewAiRefImg" class="preview-ai-ref hidden" alt="AI Reference Preview" />
+                  <details class="mini-details">
+                    <summary data-i18n="crt.keys">API Keys &amp; Worker URL (Session Only)</summary>
+                    <div class="stack">
+                      <input type="text" id="ai3dWorkerUrl" class="text-input" placeholder="Worker URL (http://host:7860)" />
+                      <input type="password" id="ai3dApiKey" class="text-input" placeholder="Meshy / Tripo API Key" />
+                      <input type="password" id="ai3dGeminiKey" class="text-input" placeholder="Gemini API Key (Optional Concept Sheet)" />
+                    </div>
+                  </details>
+                  <button type="button" id="btnAiConcept" class="btn-sub" data-i18n="btn.aiConcept">1. Buat Concept Sheet (Gemini)</button>
+                  <div class="btn-row">
+                    <button type="button" id="btnAiTextTo3d" class="btn-sub accent" data-i18n="btn.aiText3d">2. Text to 3D</button>
+                    <button type="button" id="btnAiImageTo3d" class="btn-sub accent" data-i18n="btn.aiImg3d">Image to 3D</button>
+                  </div>
+                  <div id="ai3dStatusText" class="note-box">Ready. Use Prefabs / Lathe offline, or connect a Worker / API key.</div>
+                </div>
+              </details>
             </div>
           </div>
 
@@ -384,59 +396,65 @@
               Pilih objek di viewport atau Outliner untuk mengubah Transform.
             </div>
             <div id="transformControlsWrap" class="stack">
-              <div class="field-group">
-                <label data-i18n="lbl.position">Position (m)</label>
-                <div class="xyz-grid">
-                  <label class="xyz x"><span>X</span><input type="number" step="0.05" id="inpPosX" /></label>
-                  <label class="xyz y"><span>Y</span><input type="number" step="0.05" id="inpPosY" /></label>
-                  <label class="xyz z"><span>Z</span><input type="number" step="0.05" id="inpPosZ" /></label>
+              <div class="prop-pad">
+                <div class="field-group">
+                  <label data-i18n="lbl.position">Position (m)</label>
+                  <div class="xyz-grid">
+                    <label class="xyz x"><span>X</span><input type="number" step="0.05" id="inpPosX" /></label>
+                    <label class="xyz y"><span>Y</span><input type="number" step="0.05" id="inpPosY" /></label>
+                    <label class="xyz z"><span>Z</span><input type="number" step="0.05" id="inpPosZ" /></label>
+                  </div>
                 </div>
-              </div>
-              <div class="field-group">
-                <label data-i18n="lbl.rotation">Rotation (°)</label>
-                <div class="xyz-grid">
-                  <label class="xyz x"><span>X</span><input type="number" step="5" id="inpRotX" /></label>
-                  <label class="xyz y"><span>Y</span><input type="number" step="5" id="inpRotY" /></label>
-                  <label class="xyz z"><span>Z</span><input type="number" step="5" id="inpRotZ" /></label>
+                <div class="field-group">
+                  <label data-i18n="lbl.rotation">Rotation (°)</label>
+                  <div class="xyz-grid">
+                    <label class="xyz x"><span>X</span><input type="number" step="5" id="inpRotX" /></label>
+                    <label class="xyz y"><span>Y</span><input type="number" step="5" id="inpRotY" /></label>
+                    <label class="xyz z"><span>Z</span><input type="number" step="5" id="inpRotZ" /></label>
+                  </div>
                 </div>
-              </div>
-              <div class="field-group">
-                <label data-i18n="lbl.scale">Scale</label>
-                <div class="xyz-grid">
-                  <label class="xyz x"><span>X</span><input type="number" step="0.05" id="inpSclX" /></label>
-                  <label class="xyz y"><span>Y</span><input type="number" step="0.05" id="inpSclY" /></label>
-                  <label class="xyz z"><span>Z</span><input type="number" step="0.05" id="inpSclZ" /></label>
+                <div class="field-group">
+                  <label data-i18n="lbl.scale">Scale</label>
+                  <div class="xyz-grid">
+                    <label class="xyz x"><span>X</span><input type="number" step="0.05" id="inpSclX" /></label>
+                    <label class="xyz y"><span>Y</span><input type="number" step="0.05" id="inpSclY" /></label>
+                    <label class="xyz z"><span>Z</span><input type="number" step="0.05" id="inpSclZ" /></label>
+                  </div>
                 </div>
-              </div>
-              <div class="btn-row">
-                <button type="button" id="btnResetTransform" class="btn-sub" data-i18n="btn.resetTr">Reset Transform</button>
-                <button type="button" id="btnSnapFloor" class="btn-sub" data-i18n="btn.snapFloor">Snap ke Lantai</button>
+                <div class="btn-row">
+                  <button type="button" id="btnResetTransform" class="btn-sub" data-i18n="btn.resetTr">Reset Transform</button>
+                  <button type="button" id="btnSnapFloor" class="btn-sub" data-i18n="btn.snapFloor">Snap ke Lantai</button>
+                </div>
               </div>
 
-              <div class="card-mini">
-                <h3 data-i18n="sec.diagnostics">Diagnostik Aset</h3>
-                <dl class="stats-list">
-                  <div><dt data-i18n="stat.selected">Terpilih</dt><dd id="statSelectedName">-</dd></div>
-                  <div><dt>Triangles</dt><dd id="statTriangles">-</dd></div>
-                  <div><dt>Vertices</dt><dd id="statVertices">-</dd></div>
-                  <div><dt data-i18n="stat.dims">Dimensi (m)</dt><dd id="statDims">-</dd></div>
-                  <div><dt data-i18n="stat.attrs">Atribut</dt><dd id="statAttrs">-</dd></div>
-                  <div><dt data-i18n="stat.ground">Posisi Lantai</dt><dd id="statGround">-</dd></div>
-                  <div><dt data-i18n="stat.areaVol">Area / Volume</dt><dd id="statAreaVol">-</dd></div>
-                  <div><dt data-i18n="stat.topology">Topologi Mesh</dt><dd id="statTopology">-</dd></div>
-                  <div><dt>Rig / Skin</dt><dd id="statRig">-</dd></div>
-                </dl>
-              </div>
-
-              <div class="card-mini">
-                <h3 data-i18n="sec.bookmarks">Bookmark Kamera</h3>
-                <div class="bookmark-grid" id="bookmarkGrid">
-                  <div class="bm-slot"><button type="button" class="btn-sub bm-load" data-slot="0">Cam A</button><button type="button" class="btn-sub bm-save" data-slot="0" data-i18n="btn.save">Simpan</button></div>
-                  <div class="bm-slot"><button type="button" class="btn-sub bm-load" data-slot="1">Cam B</button><button type="button" class="btn-sub bm-save" data-slot="1" data-i18n="btn.save">Simpan</button></div>
-                  <div class="bm-slot"><button type="button" class="btn-sub bm-load" data-slot="2">Cam C</button><button type="button" class="btn-sub bm-save" data-slot="2" data-i18n="btn.save">Simpan</button></div>
-                  <div class="bm-slot"><button type="button" class="btn-sub bm-load" data-slot="3">Cam D</button><button type="button" class="btn-sub bm-save" data-slot="3" data-i18n="btn.save">Simpan</button></div>
+              <details class="card-mini" open>
+                <summary data-i18n="sec.diagnostics">Diagnostik Aset</summary>
+                <div class="sec-body">
+                  <dl class="stats-list">
+                    <div><dt data-i18n="stat.selected">Terpilih</dt><dd id="statSelectedName">-</dd></div>
+                    <div><dt>Triangles</dt><dd id="statTriangles">-</dd></div>
+                    <div><dt>Vertices</dt><dd id="statVertices">-</dd></div>
+                    <div><dt data-i18n="stat.dims">Dimensi (m)</dt><dd id="statDims">-</dd></div>
+                    <div><dt data-i18n="stat.attrs">Atribut</dt><dd id="statAttrs">-</dd></div>
+                    <div><dt data-i18n="stat.ground">Posisi Lantai</dt><dd id="statGround">-</dd></div>
+                    <div><dt data-i18n="stat.areaVol">Area / Volume</dt><dd id="statAreaVol">-</dd></div>
+                    <div><dt data-i18n="stat.topology">Topologi Mesh</dt><dd id="statTopology">-</dd></div>
+                    <div><dt>Rig / Skin</dt><dd id="statRig">-</dd></div>
+                  </dl>
                 </div>
-              </div>
+              </details>
+
+              <details class="card-mini">
+                <summary data-i18n="sec.bookmarks">Bookmark Kamera</summary>
+                <div class="sec-body">
+                  <div class="bookmark-grid" id="bookmarkGrid">
+                    <div class="bm-slot"><button type="button" class="btn-sub bm-load" data-slot="0">Cam A</button><button type="button" class="btn-sub bm-save" data-slot="0" data-i18n="btn.save">Simpan</button></div>
+                    <div class="bm-slot"><button type="button" class="btn-sub bm-load" data-slot="1">Cam B</button><button type="button" class="btn-sub bm-save" data-slot="1" data-i18n="btn.save">Simpan</button></div>
+                    <div class="bm-slot"><button type="button" class="btn-sub bm-load" data-slot="2">Cam C</button><button type="button" class="btn-sub bm-save" data-slot="2" data-i18n="btn.save">Simpan</button></div>
+                    <div class="bm-slot"><button type="button" class="btn-sub bm-load" data-slot="3">Cam D</button><button type="button" class="btn-sub bm-save" data-slot="3" data-i18n="btn.save">Simpan</button></div>
+                  </div>
+                </div>
+              </details>
             </div>
           </div>
 
@@ -447,79 +465,89 @@
             </div>
 
             <div id="materialControlsWrap" class="stack">
-              <div class="row-between">
-                <span data-i18n="mat.baseColor">Warna Dasar / Tint</span>
-                <input type="color" id="matColor" value="#ffffff" />
-              </div>
-              <div class="slider-group">
-                <div class="row-between"><span>Roughness</span><code id="valRoughness">1.00</code></div>
-                <input type="range" id="matRoughness" min="0" max="1" step="0.02" value="1" />
-              </div>
-              <div class="slider-group">
-                <div class="row-between"><span>Metalness</span><code id="valMetalness">1.00</code></div>
-                <input type="range" id="matMetalness" min="0" max="1" step="0.02" value="1" />
-              </div>
-              <div class="row-between">
-                <span data-i18n="mat.emissive">Warna Emissive</span>
-                <input type="color" id="matEmissive" value="#000000" />
-              </div>
-              <div class="slider-group">
-                <div class="row-between"><span data-i18n="mat.emissiveInt">Intensitas Emissive</span><code id="valEmissiveInt">0.00</code></div>
-                <input type="range" id="matEmissiveInt" min="0" max="3" step="0.05" value="0" />
-              </div>
-              <div class="slider-group">
-                <div class="row-between"><span>Opacity</span><code id="valOpacity">1.00</code></div>
-                <input type="range" id="matOpacity" min="0.1" max="1" step="0.05" value="1" />
-              </div>
-              <label class="check-row"><input type="checkbox" id="matFlat" /><span>Flat Shading</span></label>
-              <label class="check-row"><input type="checkbox" id="wireOverlayToggle" /><span data-i18n="mat.wireOverlay">Wireframe Overlay (Semua Mesh)</span></label>
-
-              <div class="card-mini">
-                <h3 data-i18n="sec.pbrPresets">Preset Material PBR</h3>
-                <div class="preset-grid" id="pbrPresetGroup">
-                  <button type="button" class="chip" data-pbr="matte">Matte Plastic</button>
-                  <button type="button" class="chip" data-pbr="metal">Brushed Metal</button>
-                  <button type="button" class="chip" data-pbr="ceramic">Gloss Ceramic</button>
-                  <button type="button" class="chip" data-pbr="neon">Emissive Neon</button>
-                </div>
-              </div>
-
-              <div class="card-mini">
-                <h3 data-i18n="sec.matcap">Preset MatCap</h3>
-                <div class="preset-grid" id="matcapGroup">
-                  <button type="button" class="chip active" data-matcap="redclay">ZBrush Clay</button>
-                  <button type="button" class="chip" data-matcap="ceramic">Ceramic</button>
-                  <button type="button" class="chip" data-matcap="chrome">Chrome</button>
-                  <button type="button" class="chip" data-matcap="ivory">Soft Ivory</button>
-                </div>
-              </div>
-
-              <div class="card-mini">
-                <h3 data-i18n="sec.paint">Vertex Color Brush</h3>
+              <div class="prop-pad">
                 <div class="row-between">
-                  <span data-i18n="pnt.color">Warna Kuas</span>
-                  <input type="color" id="paintColor" value="#ff7a29" />
+                  <span data-i18n="mat.baseColor">Warna Dasar / Tint</span>
+                  <input type="color" id="matColor" value="#ffffff" />
                 </div>
                 <div class="slider-group">
-                  <div class="row-between"><span data-i18n="pnt.radius">Radius Kuas</span><code id="valPaintRadius">0.22m</code></div>
-                  <input type="range" id="paintRadius" min="0.05" max="0.8" step="0.02" value="0.22" />
+                  <div class="row-between"><span>Roughness</span><code id="valRoughness">1.00</code></div>
+                  <input type="range" id="matRoughness" min="0" max="1" step="0.02" value="1" />
                 </div>
-                <button type="button" id="btnPaintMode" class="btn-sub accent" data-i18n="btn.paintMode">Aktifkan Paint Mode</button>
-                <div class="btn-row">
-                  <button type="button" id="btnPaintFill" class="btn-sub" data-i18n="btn.paintFill">Fill Mesh</button>
-                  <button type="button" id="btnPaintClear" class="btn-sub" data-i18n="btn.paintClear">Reset Warna</button>
+                <div class="slider-group">
+                  <div class="row-between"><span>Metalness</span><code id="valMetalness">1.00</code></div>
+                  <input type="range" id="matMetalness" min="0" max="1" step="0.02" value="1" />
                 </div>
+                <div class="row-between">
+                  <span data-i18n="mat.emissive">Warna Emissive</span>
+                  <input type="color" id="matEmissive" value="#000000" />
+                </div>
+                <div class="slider-group">
+                  <div class="row-between"><span data-i18n="mat.emissiveInt">Intensitas Emissive</span><code id="valEmissiveInt">0.00</code></div>
+                  <input type="range" id="matEmissiveInt" min="0" max="3" step="0.05" value="0" />
+                </div>
+                <div class="slider-group">
+                  <div class="row-between"><span>Opacity</span><code id="valOpacity">1.00</code></div>
+                  <input type="range" id="matOpacity" min="0.1" max="1" step="0.05" value="1" />
+                </div>
+                <label class="check-row"><input type="checkbox" id="matFlat" /><span>Flat Shading</span></label>
+                <label class="check-row"><input type="checkbox" id="wireOverlayToggle" /><span data-i18n="mat.wireOverlay">Wireframe Overlay (Semua Mesh)</span></label>
               </div>
+
+              <details class="card-mini" open>
+                <summary data-i18n="sec.pbrPresets">Preset Material PBR</summary>
+                <div class="sec-body">
+                  <div class="preset-grid" id="pbrPresetGroup">
+                    <button type="button" class="chip" data-pbr="matte">Matte Plastic</button>
+                    <button type="button" class="chip" data-pbr="metal">Brushed Metal</button>
+                    <button type="button" class="chip" data-pbr="ceramic">Gloss Ceramic</button>
+                    <button type="button" class="chip" data-pbr="neon">Emissive Neon</button>
+                  </div>
+                </div>
+              </details>
+
+              <details class="card-mini">
+                <summary data-i18n="sec.matcap">Preset MatCap</summary>
+                <div class="sec-body">
+                  <div class="preset-grid" id="matcapGroup">
+                    <button type="button" class="chip active" data-matcap="redclay">ZBrush Clay</button>
+                    <button type="button" class="chip" data-matcap="ceramic">Ceramic</button>
+                    <button type="button" class="chip" data-matcap="chrome">Chrome</button>
+                    <button type="button" class="chip" data-matcap="ivory">Soft Ivory</button>
+                  </div>
+                </div>
+              </details>
+
+              <details class="card-mini">
+                <summary data-i18n="sec.paint">Vertex Color Brush</summary>
+                <div class="sec-body">
+                  <div class="row-between">
+                    <span data-i18n="pnt.color">Warna Kuas</span>
+                    <input type="color" id="paintColor" value="#ff7a29" />
+                  </div>
+                  <div class="slider-group">
+                    <div class="row-between"><span data-i18n="pnt.radius">Radius Kuas</span><code id="valPaintRadius">0.22m</code></div>
+                    <input type="range" id="paintRadius" min="0.05" max="0.8" step="0.02" value="0.22" />
+                  </div>
+                  <button type="button" id="btnPaintMode" class="btn-sub accent" data-i18n="btn.paintMode">Aktifkan Paint Mode</button>
+                  <div class="btn-row">
+                    <button type="button" id="btnPaintFill" class="btn-sub" data-i18n="btn.paintFill">Fill Mesh</button>
+                    <button type="button" id="btnPaintClear" class="btn-sub" data-i18n="btn.paintClear">Reset Warna</button>
+                  </div>
+                </div>
+              </details>
             </div>
 
             <div id="lightControlsWrap" class="stack hidden">
-              <div class="row-between">
-                <span data-i18n="light.color">Warna Point Light</span>
-                <input type="color" id="lightColor" value="#fff3d6" />
-              </div>
-              <div class="slider-group">
-                <div class="row-between"><span data-i18n="light.intensity">Intensitas</span><code id="valLightInt">5.0</code></div>
-                <input type="range" id="lightIntensity" min="0" max="40" step="0.5" value="5" />
+              <div class="prop-pad">
+                <div class="row-between">
+                  <span data-i18n="light.color">Warna Point Light</span>
+                  <input type="color" id="lightColor" value="#fff3d6" />
+                </div>
+                <div class="slider-group">
+                  <div class="row-between"><span data-i18n="light.intensity">Intensitas</span><code id="valLightInt">5.0</code></div>
+                  <input type="range" id="lightIntensity" min="0" max="40" step="0.5" value="5" />
+                </div>
               </div>
             </div>
           </div>
@@ -527,251 +555,273 @@
           <!-- TAB 3: STAGE, LOD DECIMATOR, ANIMATION & MODIFIERS -->
           <div id="tab-modifiers" class="tab-panel hidden">
             <div class="stack">
-              <div class="card-mini">
-                <h3 data-i18n="sec.lod">Meshopt LOD / Decimate (Game-Ready)</h3>
-                <p class="note-box" data-i18n="lod.note"></p>
-                <div class="field-group">
-                  <label>Target Triangle Retention</label>
-                  <select id="lodTargetRatio" class="select-full">
-                    <option value="0.5">50% (High LOD)</option>
-                    <option value="0.25">25% (Medium LOD)</option>
-                    <option value="0.10">10% (Low LOD)</option>
-                    <option value="0.05" selected>5% (Game-Ready LOD)</option>
-                  </select>
-                </div>
-                <div class="btn-row">
-                  <button type="button" id="btnDecimateLod" class="btn-sub accent" data-i18n="btn.decimate">Decimate LOD</button>
-                  <button type="button" id="btnRestoreLod" class="btn-sub" data-i18n="btn.restoreLod">Pulihkan Asli</button>
-                </div>
-              </div>
-
-              <div class="card-mini">
-                <h3 data-i18n="sec.stage">Turntable &amp; Stage</h3>
-                <label class="check-row"><input type="checkbox" id="turntableToggle" /><span data-i18n="stg.turntable">Auto Turntable 360°</span></label>
-                <div class="slider-group">
-                  <div class="row-between"><span data-i18n="stg.speed">Kecepatan Turntable</span><code id="valTurntableSpeed">0.6</code></div>
-                  <input type="range" id="turntableSpeed" min="0.1" max="2.5" step="0.1" value="0.6" />
-                </div>
-                <label class="check-row"><input type="checkbox" id="pedestalToggle" checked /><span data-i18n="stg.pedestal">Tampilkan Pedestal Bulat</span></label>
-                <label class="check-row"><input type="checkbox" id="gridToggle" checked /><span data-i18n="stg.grid">Tampilkan Floor Grid &amp; Axes</span></label>
-                <label class="check-row"><input type="checkbox" id="boundsToggle" /><span data-i18n="stg.bounds">Tampilkan Bounding Box Aktif</span></label>
-                <label class="check-row"><input type="checkbox" id="rulerToggle" /><span data-i18n="stg.ruler">Tampilkan Scale Ruler (1.70m)</span></label>
-              </div>
-
-              <div class="card-mini">
-                <h3 data-i18n="sec.anim">Pemutar Animasi (.GLB/.FBX/.DAE)</h3>
-                <p id="animNoneNote" class="note-box" data-i18n="anim.none"></p>
-                <div id="animControlsWrap" class="stack hidden">
-                  <select id="animSelect" class="select-full"></select>
-                  <div class="btn-row">
-                    <button type="button" id="btnAnimPlay" class="btn-sub accent">Play / Pause</button>
-                    <button type="button" id="btnAnimReset" class="btn-sub">Reset Pose</button>
-                  </div>
+              <details class="card-mini" open>
+                <summary data-i18n="sec.stage">Turntable &amp; Stage</summary>
+                <div class="sec-body">
+                  <label class="check-row"><input type="checkbox" id="turntableToggle" /><span data-i18n="stg.turntable">Auto Turntable 360°</span></label>
                   <div class="slider-group">
-                    <div class="row-between"><span>Timeline</span><code id="valAnimTime">0.00s</code></div>
-                    <input type="range" id="animScrub" min="0" max="1" step="0.01" value="0" />
+                    <div class="row-between"><span data-i18n="stg.speed">Kecepatan Turntable</span><code id="valTurntableSpeed">0.6</code></div>
+                    <input type="range" id="turntableSpeed" min="0.1" max="2.5" step="0.1" value="0.6" />
+                  </div>
+                  <label class="check-row"><input type="checkbox" id="pedestalToggle" checked /><span data-i18n="stg.pedestal">Tampilkan Pedestal Bulat</span></label>
+                  <label class="check-row"><input type="checkbox" id="gridToggle" checked /><span data-i18n="stg.grid">Tampilkan Floor Grid &amp; Axes</span></label>
+                  <label class="check-row"><input type="checkbox" id="boundsToggle" /><span data-i18n="stg.bounds">Tampilkan Bounding Box Aktif</span></label>
+                  <label class="check-row"><input type="checkbox" id="rulerToggle" /><span data-i18n="stg.ruler">Tampilkan Scale Ruler (1.70m)</span></label>
+                </div>
+              </details>
+
+              <details class="card-mini">
+                <summary data-i18n="sec.modeling">Mesh Modeling &amp; Edit Tools</summary>
+                <div class="sec-body">
+                  <div id="meshModelingWrap" class="stack">
+                    <div class="btn-row">
+                      <button type="button" id="btnMeshSubdivide" class="btn-sub accent" data-i18n="btn.subdivide">Subdivide (1→4)</button>
+                      <button type="button" id="btnMeshSmooth" class="btn-sub" data-i18n="btn.smooth">Smooth Mesh</button>
+                    </div>
+                    <div class="btn-row">
+                      <button type="button" id="btnMeshMirrorX" class="btn-sub" data-i18n="btn.mirrorX">Mirror X</button>
+                      <button type="button" id="btnMeshFlipNorm" class="btn-sub" data-i18n="btn.flipNorm">Flip Normals</button>
+                    </div>
+                    <button type="button" id="btnMeshAutoUv" class="btn-sub accent" data-i18n="btn.autoUv">Auto Box UV Projection</button>
+                    <button type="button" id="btnMeshCenterPivot" class="btn-sub" data-i18n="btn.centerPivot">Center Pivot to Bounds</button>
+                    <button type="button" id="btnNormalizeScale" class="btn-sub" data-i18n="btn.normScale">Normalize Scale (1.70m)</button>
                   </div>
                 </div>
-              </div>
+              </details>
 
-              <div class="card-mini">
-                <h3 data-i18n="sec.ref">Overlay Referensi 2D</h3>
-                <div class="btn-row">
-                  <button type="button" id="btnLoadRef" class="btn-sub" data-i18n="btn.loadRef">Pilih Gambar</button>
-                  <button type="button" id="btnClearRef" class="btn-sub" data-i18n="btn.clearRef">Hapus Ref</button>
-                </div>
-                <div class="slider-group">
-                  <div class="row-between"><span data-i18n="stg.refOp">Transparansi Ref</span><code id="valRefOpacity">0.35</code></div>
-                  <input type="range" id="refOpacity" min="0.05" max="0.95" step="0.05" value="0.35" />
-                </div>
-              </div>
-
-              <div class="card-mini">
-                <h3 data-i18n="sec.modeling">Mesh Modeling &amp; Edit Tools</h3>
-                <div id="meshModelingWrap" class="stack">
-                  <div class="btn-row">
-                    <button type="button" id="btnMeshSubdivide" class="btn-sub accent" data-i18n="btn.subdivide">Subdivide (1→4)</button>
-                    <button type="button" id="btnMeshSmooth" class="btn-sub" data-i18n="btn.smooth">Smooth Mesh</button>
+              <details class="card-mini">
+                <summary data-i18n="sec.lod">Meshopt LOD / Decimate (Game-Ready)</summary>
+                <div class="sec-body">
+                  <p class="note-box" data-i18n="lod.note"></p>
+                  <div class="field-group">
+                    <label>Target Triangle Retention</label>
+                    <select id="lodTargetRatio" class="select-full">
+                      <option value="0.5">50% (High LOD)</option>
+                      <option value="0.25">25% (Medium LOD)</option>
+                      <option value="0.10">10% (Low LOD)</option>
+                      <option value="0.05" selected>5% (Game-Ready LOD)</option>
+                    </select>
                   </div>
                   <div class="btn-row">
-                    <button type="button" id="btnMeshMirrorX" class="btn-sub" data-i18n="btn.mirrorX">Mirror X</button>
-                    <button type="button" id="btnMeshFlipNorm" class="btn-sub" data-i18n="btn.flipNorm">Flip Normals</button>
+                    <button type="button" id="btnDecimateLod" class="btn-sub accent" data-i18n="btn.decimate">Decimate LOD</button>
+                    <button type="button" id="btnRestoreLod" class="btn-sub" data-i18n="btn.restoreLod">Pulihkan Asli</button>
                   </div>
-                  <button type="button" id="btnMeshAutoUv" class="btn-sub accent" data-i18n="btn.autoUv">Auto Box UV Projection</button>
-                  <button type="button" id="btnMeshCenterPivot" class="btn-sub" data-i18n="btn.centerPivot">Center Pivot to Bounds</button>
-                  <button type="button" id="btnNormalizeScale" class="btn-sub" data-i18n="btn.normScale">Normalize Scale (1.70m)</button>
                 </div>
-              </div>
+              </details>
 
-              <div class="card-mini">
-                <h3 data-i18n="sec.kitbash">Kitbash Join &amp; Boolean CSG</h3>
-                <div class="field-group">
-                  <label data-i18n="kb.target">Gabung / Potong Dengan Objek</label>
-                  <select id="kitbashTargetSelect" class="select-full"></select>
+              <details class="card-mini">
+                <summary data-i18n="sec.anim">Pemutar Animasi (.GLB/.FBX/.DAE)</summary>
+                <div class="sec-body">
+                  <p id="animNoneNote" class="note-box" data-i18n="anim.none"></p>
+                  <div id="animControlsWrap" class="stack hidden">
+                    <select id="animSelect" class="select-full"></select>
+                    <div class="btn-row">
+                      <button type="button" id="btnAnimPlay" class="btn-sub accent">Play / Pause</button>
+                      <button type="button" id="btnAnimReset" class="btn-sub">Reset Pose</button>
+                    </div>
+                    <div class="slider-group">
+                      <div class="row-between"><span>Timeline</span><code id="valAnimTime">0.00s</code></div>
+                      <input type="range" id="animScrub" min="0" max="1" step="0.01" value="0" />
+                    </div>
+                  </div>
                 </div>
-                <div class="btn-row">
-                  <button type="button" id="btnKitbashJoin" class="btn-sub accent" data-i18n="btn.joinMeshes">Join / Merge</button>
-                  <button type="button" id="btnCsgUnion" class="btn-sub" data-i18n="btn.csgUnion">CSG Union</button>
-                </div>
-                <div class="btn-row">
-                  <button type="button" id="btnCsgSubtract" class="btn-sub" data-i18n="btn.csgSub">CSG Subtract</button>
-                  <button type="button" id="btnCsgIntersect" class="btn-sub" data-i18n="btn.csgInt">CSG Intersect</button>
-                </div>
-              </div>
+              </details>
 
-              <div class="card-mini">
-                <h3 data-i18n="sec.mods">Modifier (Prop Low-Poly)</h3>
-                <p id="modGuardNote" class="note-box"></p>
-                <div id="modifiersControlsWrap" class="stack">
-                  <div class="slider-group">
-                    <div class="row-between"><span>Twist</span><code id="valModTwist">0°</code></div>
-                    <input type="range" id="modTwist" min="-180" max="180" step="1" value="0" />
-                  </div>
-                  <div class="slider-group">
-                    <div class="row-between"><span>Taper</span><code id="valModTaper">0.00</code></div>
-                    <input type="range" id="modTaper" min="-0.8" max="1.2" step="0.02" value="0" />
-                  </div>
-                  <div class="slider-group">
-                    <div class="row-between"><span>Noise</span><code id="valModNoise">0.00</code></div>
-                    <input type="range" id="modNoise" min="0" max="0.6" step="0.01" value="0" />
-                  </div>
-                  <div class="slider-group">
-                    <div class="row-between"><span>Spherify</span><code id="valModSpherify">0.00</code></div>
-                    <input type="range" id="modSpherify" min="0" max="1" step="0.02" value="0" />
+              <details class="card-mini">
+                <summary data-i18n="sec.kitbash">Kitbash Join &amp; Boolean CSG</summary>
+                <div class="sec-body">
+                  <div class="field-group">
+                    <label data-i18n="kb.target">Gabung / Potong Dengan Objek</label>
+                    <select id="kitbashTargetSelect" class="select-full"></select>
                   </div>
                   <div class="btn-row">
-                    <button type="button" id="btnModApply" class="btn-sub accent" data-i18n="btn.apply">Terapkan</button>
-                    <button type="button" id="btnModReset" class="btn-sub" data-i18n="btn.resetGeo">Reset Geo</button>
+                    <button type="button" id="btnKitbashJoin" class="btn-sub accent" data-i18n="btn.joinMeshes">Join / Merge</button>
+                    <button type="button" id="btnCsgUnion" class="btn-sub" data-i18n="btn.csgUnion">CSG Union</button>
+                  </div>
+                  <div class="btn-row">
+                    <button type="button" id="btnCsgSubtract" class="btn-sub" data-i18n="btn.csgSub">CSG Subtract</button>
+                    <button type="button" id="btnCsgIntersect" class="btn-sub" data-i18n="btn.csgInt">CSG Intersect</button>
                   </div>
                 </div>
-              </div>
+              </details>
+
+              <details class="card-mini">
+                <summary data-i18n="sec.mods">Modifier (Prop Low-Poly)</summary>
+                <div class="sec-body">
+                  <p id="modGuardNote" class="note-box"></p>
+                  <div id="modifiersControlsWrap" class="stack">
+                    <div class="slider-group">
+                      <div class="row-between"><span>Twist</span><code id="valModTwist">0°</code></div>
+                      <input type="range" id="modTwist" min="-180" max="180" step="1" value="0" />
+                    </div>
+                    <div class="slider-group">
+                      <div class="row-between"><span>Taper</span><code id="valModTaper">0.00</code></div>
+                      <input type="range" id="modTaper" min="-0.8" max="1.2" step="0.02" value="0" />
+                    </div>
+                    <div class="slider-group">
+                      <div class="row-between"><span>Noise</span><code id="valModNoise">0.00</code></div>
+                      <input type="range" id="modNoise" min="0" max="0.6" step="0.01" value="0" />
+                    </div>
+                    <div class="slider-group">
+                      <div class="row-between"><span>Spherify</span><code id="valModSpherify">0.00</code></div>
+                      <input type="range" id="modSpherify" min="0" max="1" step="0.02" value="0" />
+                    </div>
+                    <div class="btn-row">
+                      <button type="button" id="btnModApply" class="btn-sub accent" data-i18n="btn.apply">Terapkan</button>
+                      <button type="button" id="btnModReset" class="btn-sub" data-i18n="btn.resetGeo">Reset Geo</button>
+                    </div>
+                  </div>
+                </div>
+              </details>
+
+              <details class="card-mini">
+                <summary data-i18n="sec.ref">Overlay Referensi 2D</summary>
+                <div class="sec-body">
+                  <div class="btn-row">
+                    <button type="button" id="btnLoadRef" class="btn-sub" data-i18n="btn.loadRef">Pilih Gambar</button>
+                    <button type="button" id="btnClearRef" class="btn-sub" data-i18n="btn.clearRef">Hapus Ref</button>
+                  </div>
+                  <div class="slider-group">
+                    <div class="row-between"><span data-i18n="stg.refOp">Transparansi Ref</span><code id="valRefOpacity">0.35</code></div>
+                    <input type="range" id="refOpacity" min="0.05" max="0.95" step="0.05" value="0.35" />
+                  </div>
+                </div>
+              </details>
             </div>
           </div>
 
           <!-- TAB 4: WORLD, HDRI & PBR TEXTURES -->
           <div id="tab-world" class="tab-panel hidden">
             <div class="stack">
-              <div class="card-mini">
-                <h3 data-i18n="sec.world">Pencahayaan, HDRI &amp; Exposure</h3>
-                <div class="preset-grid" id="lightingGroup">
-                  <button type="button" class="chip active" data-light="studio">Studio Soft</button>
-                  <button type="button" class="chip" data-light="daylight">Daylight</button>
-                  <button type="button" class="chip" data-light="dramatic">Dramatic</button>
-                  <button type="button" class="chip" data-light="sunset">Sunset</button>
+              <details class="card-mini" open>
+                <summary data-i18n="sec.world">Pencahayaan, HDRI &amp; Exposure</summary>
+                <div class="sec-body">
+                  <div class="preset-grid" id="lightingGroup">
+                    <button type="button" class="chip active" data-light="studio">Studio Soft</button>
+                    <button type="button" class="chip" data-light="daylight">Daylight</button>
+                    <button type="button" class="chip" data-light="dramatic">Dramatic</button>
+                    <button type="button" class="chip" data-light="sunset">Sunset</button>
+                  </div>
+                  <div class="btn-row">
+                    <button type="button" id="btnLoadHdri" class="btn-sub" data-i18n="btn.loadHdri">Muat .HDR/.EXR</button>
+                    <button type="button" id="btnResetHdri" class="btn-sub" data-i18n="btn.resetHdri">Reset Env</button>
+                  </div>
+                  <div class="muted-label">Env: <strong id="hdriStatusLabel">Studio Softbox Rig (Built-in)</strong></div>
+                  <div class="slider-group">
+                    <div class="row-between"><span>Tone Exposure</span><code id="valExposure">1.05</code></div>
+                    <input type="range" id="worldExposure" min="0.4" max="2.2" step="0.05" value="1.05" />
+                  </div>
+                  <div class="slider-group">
+                    <div class="row-between"><span data-i18n="wld.env">Refleksi Env</span><code id="valEnvInt">0.55</code></div>
+                    <input type="range" id="worldEnvInt" min="0" max="1.5" step="0.05" value="0.55" />
+                  </div>
+                  <div class="slider-group">
+                    <div class="row-between"><span>Ambient Light</span><code id="valWorldAmbient">0.65</code></div>
+                    <input type="range" id="worldAmbient" min="0" max="2" step="0.05" value="0.65" />
+                  </div>
+                  <div class="slider-group">
+                    <div class="row-between"><span>Key Sun Light</span><code id="valWorldSun">2.10</code></div>
+                    <input type="range" id="worldSun" min="0" max="4" step="0.1" value="2.1" />
+                  </div>
+                  <div class="row-between">
+                    <span data-i18n="wld.bg">Warna Latar</span>
+                    <input type="color" id="worldBg" value="#141517" />
+                  </div>
+                  <div class="preset-grid three" id="bgGroup">
+                    <button type="button" class="chip active" data-bg="#141517">Graphite</button>
+                    <button type="button" class="chip" data-bg="#d8dde6">Light</button>
+                    <button type="button" class="chip" data-bg="#0b0c10">Studio Dark</button>
+                  </div>
+                  <label class="check-row"><input type="checkbox" id="worldShadows" checked /><span data-i18n="wld.shadows">Aktifkan Bayangan Lantai</span></label>
                 </div>
-                <div class="btn-row">
-                  <button type="button" id="btnLoadHdri" class="btn-sub" data-i18n="btn.loadHdri">Muat .HDR/.EXR</button>
-                  <button type="button" id="btnResetHdri" class="btn-sub" data-i18n="btn.resetHdri">Reset Env</button>
-                </div>
-                <div class="muted-label">Env: <strong id="hdriStatusLabel">RoomEnvironment (Built-in)</strong></div>
-                <div class="slider-group">
-                  <div class="row-between"><span>Tone Exposure</span><code id="valExposure">1.05</code></div>
-                  <input type="range" id="worldExposure" min="0.4" max="2.2" step="0.05" value="1.05" />
-                </div>
-                <div class="slider-group">
-                  <div class="row-between"><span data-i18n="wld.env">Refleksi Env</span><code id="valEnvInt">0.55</code></div>
-                  <input type="range" id="worldEnvInt" min="0" max="1.5" step="0.05" value="0.55" />
-                </div>
-                <div class="slider-group">
-                  <div class="row-between"><span>Ambient Light</span><code id="valWorldAmbient">0.65</code></div>
-                  <input type="range" id="worldAmbient" min="0" max="2" step="0.05" value="0.65" />
-                </div>
-                <div class="slider-group">
-                  <div class="row-between"><span>Key Sun Light</span><code id="valWorldSun">2.10</code></div>
-                  <input type="range" id="worldSun" min="0" max="4" step="0.1" value="2.1" />
-                </div>
-                <div class="row-between">
-                  <span data-i18n="wld.bg">Warna Latar</span>
-                  <input type="color" id="worldBg" value="#1d2026" />
-                </div>
-                <div class="preset-grid three" id="bgGroup">
-                  <button type="button" class="chip active" data-bg="#1d2026">Blender</button>
-                  <button type="button" class="chip" data-bg="#dce3ee">Light</button>
-                  <button type="button" class="chip" data-bg="#0d121d">Midnight</button>
-                </div>
-                <label class="check-row"><input type="checkbox" id="worldShadows" checked /><span data-i18n="wld.shadows">Aktifkan Bayangan Lantai</span></label>
-              </div>
+              </details>
 
-              <div class="card-mini">
-                <h3 data-i18n="sec.textures">Peta Tekstur Lokal (./textures)</h3>
-                <div class="texture-grid" id="textureGrid"></div>
-                <p id="textureEmptyNote" class="note-box" data-i18n="tex.empty">Belum ada file tekstur di folder ./textures/. Impor model .glb atau gunakan 2D-to-3D Relief.</p>
-              </div>
+              <details class="card-mini">
+                <summary data-i18n="sec.textures">Peta Tekstur Lokal (./textures)</summary>
+                <div class="sec-body">
+                  <div class="texture-grid" id="textureGrid"></div>
+                  <p id="textureEmptyNote" class="note-box" data-i18n="tex.empty">Belum ada file tekstur di folder ./textures/. Impor model .glb atau gunakan Vertex Color Brush.</p>
+                </div>
+              </details>
             </div>
           </div>
 
           <!-- TAB 5: ENGINE PREFLIGHT, EXPORT PIPELINE & CODE BRIDGE -->
           <div id="tab-code" class="tab-panel hidden">
             <div class="stack">
-              <div class="card-mini">
-                <h3 data-i18n="sec.audit">Preflight Game Engine &amp; Ekspor</h3>
-                <div class="field-group">
-                  <label>Target Engine Profile</label>
-                  <select id="engineProfileSelect" class="select-full">
-                    <option value="unity">Unity (URP / HDRP)</option>
-                    <option value="unreal">Unreal Engine 5</option>
-                    <option value="godot">Godot Engine 4</option>
-                    <option value="blender">Blender 4.x</option>
-                    <option value="webgl">Three.js / WebGL / Bevy</option>
-                    <option value="print3d">3D Print (Cura / Bambu / Resin)</option>
-                  </select>
-                </div>
-                <div id="engineMetaBox" class="note-box"></div>
-                <ul id="engineChecklist" class="audit-list"></ul>
-
-                <div class="field-group">
-                  <label>Export Scope &amp; Format</label>
-                  <div class="btn-row">
-                    <select id="exportScopeSelect" class="select-full">
-                      <option value="selected">Selected Object Only</option>
-                      <option value="scene">Entire Visible Scene</option>
-                    </select>
-                    <select id="exportFormatSelect" class="select-full">
-                      <option value="glb">.GLB (Binary)</option>
-                      <option value="gltf">.GLTF (JSON)</option>
-                      <option value="obj">.OBJ (Mesh)</option>
-                      <option value="stl">.STL (3D Print)</option>
-                      <option value="ply">.PLY (Binary)</option>
-                      <option value="usdz">.USDZ (AR/USD)</option>
+              <details class="card-mini" open>
+                <summary data-i18n="sec.audit">Preflight Game Engine &amp; Ekspor</summary>
+                <div class="sec-body">
+                  <div class="field-group">
+                    <label>Target Engine Profile</label>
+                    <select id="engineProfileSelect" class="select-full">
+                      <option value="unity">Unity (URP / HDRP)</option>
+                      <option value="unreal">Unreal Engine 5</option>
+                      <option value="godot">Godot Engine 4</option>
+                      <option value="blender">Blender 4.x</option>
+                      <option value="webgl">Three.js / WebGL / Bevy</option>
+                      <option value="print3d">3D Print (Cura / Bambu / Resin)</option>
                     </select>
                   </div>
+                  <div id="engineMetaBox" class="note-box"></div>
+                  <ul id="engineChecklist" class="audit-list"></ul>
+
+                  <div class="field-group">
+                    <label>Export Scope &amp; Format</label>
+                    <div class="btn-row">
+                      <select id="exportScopeSelect" class="select-full">
+                        <option value="selected">Selected Object Only</option>
+                        <option value="scene">Entire Visible Scene</option>
+                      </select>
+                      <select id="exportFormatSelect" class="select-full">
+                        <option value="glb">.GLB (Binary)</option>
+                        <option value="gltf">.GLTF (JSON)</option>
+                        <option value="obj">.OBJ (Mesh)</option>
+                        <option value="stl">.STL (3D Print)</option>
+                        <option value="ply">.PLY (Binary)</option>
+                        <option value="usdz">.USDZ (AR/USD)</option>
+                      </select>
+                    </div>
+                  </div>
+                  <button type="button" id="btnRunEngineExport" class="btn-sub accent">Export Asset Now</button>
                 </div>
-                <button type="button" id="btnRunEngineExport" class="btn-sub accent">Export Asset Now</button>
-              </div>
+              </details>
 
-              <div class="card-mini">
-                <h3 data-i18n="sec.code">Engine &amp; Language Code Bridge</h3>
-                <p class="note-box" data-i18n="code.note">
-                  Kode disinkronkan langsung dengan kamera, exposure, pencahayaan, dan aset aktif saat ini.
-                </p>
+              <details class="card-mini">
+                <summary data-i18n="sec.code">Engine &amp; Language Code Bridge</summary>
+                <div class="sec-body">
+                  <p class="note-box" data-i18n="code.note">
+                    Kode disinkronkan langsung dengan kamera, exposure, pencahayaan, dan aset aktif saat ini.
+                  </p>
 
-                <div class="field-group">
-                  <label data-i18n="code.target">Target Engine / Framework</label>
-                  <select id="codeEngineSelect" class="select-full">
-                    <option value="three-js">Three.js (WebGL ESM)</option>
-                    <option value="r3f-tsx">React Three Fiber (React / Next.js)</option>
-                    <option value="babylon-ts">Babylon.js (TypeScript)</option>
-                    <option value="unity-cs">Unity 3D / URP (C#)</option>
-                    <option value="unreal-cpp">Unreal Engine 5 (C++)</option>
-                    <option value="godot-gd">Godot Engine 4 (GDScript)</option>
-                    <option value="blender-py">Blender 4.x (Python bpy)</option>
-                    <option value="bevy-rs">Bevy Engine (Rust)</option>
-                    <option value="trimesh-py">Python Asset Audit (trimesh)</option>
-                  </select>
+                  <div class="field-group">
+                    <label data-i18n="code.target">Target Engine / Framework</label>
+                    <select id="codeEngineSelect" class="select-full">
+                      <option value="three-js">Three.js (WebGL ESM)</option>
+                      <option value="r3f-tsx">React Three Fiber (React / Next.js)</option>
+                      <option value="babylon-ts">Babylon.js (TypeScript)</option>
+                      <option value="unity-cs">Unity 3D / URP (C#)</option>
+                      <option value="unreal-cpp">Unreal Engine 5 (C++)</option>
+                      <option value="godot-gd">Godot Engine 4 (GDScript)</option>
+                      <option value="blender-py">Blender 4.x (Python bpy)</option>
+                      <option value="bevy-rs">Bevy Engine (Rust)</option>
+                      <option value="trimesh-py">Python Asset Audit (trimesh)</option>
+                    </select>
+                  </div>
+
+                  <div class="row-between">
+                    <span class="muted-label"><span data-i18n="code.lang">Bahasa</span>: <strong id="codeLangBadge">JavaScript</strong></span>
+                    <span class="muted-label"><span data-i18n="code.ext">Ekstensi</span>: <code id="codeExtBadge">.js</code></span>
+                  </div>
+
+                  <pre id="codePreviewBox" class="code-box"></pre>
+
+                  <div class="btn-row">
+                    <button type="button" id="btnCopyCode" class="btn-sub accent" data-i18n="btn.copyCode">Salin Kode</button>
+                    <button type="button" id="btnDownloadCode" class="btn-sub" data-i18n="btn.dlCode">Unduh File</button>
+                  </div>
                 </div>
-
-                <div class="row-between">
-                  <span class="muted-label"><span data-i18n="code.lang">Bahasa</span>: <strong id="codeLangBadge">JavaScript</strong></span>
-                  <span class="muted-label"><span data-i18n="code.ext">Ekstensi</span>: <code id="codeExtBadge">.js</code></span>
-                </div>
-
-                <pre id="codePreviewBox" class="code-box"></pre>
-
-                <div class="btn-row">
-                  <button type="button" id="btnCopyCode" class="btn-sub accent" data-i18n="btn.copyCode">Salin Kode</button>
-                  <button type="button" id="btnDownloadCode" class="btn-sub" data-i18n="btn.dlCode">Unduh File</button>
-                </div>
-              </div>
+              </details>
             </div>
           </div>
         </div>
@@ -785,11 +835,11 @@
         <span><span data-i18n="stat.selected">Terpilih</span>: <strong id="statusSelected">-</strong></span>
       </div>
       <div class="status-shortcuts">
+        <span><kbd>Ctrl+K</kbd> Commands</span>
         <span><kbd>G/R/S</kbd> Transform</span>
+        <span><kbd>/</kbd> Isolate</span>
         <span><kbd>F</kbd> Frame</span>
         <span><kbd>T/N</kbd> Panels</span>
-        <span><kbd>Ctrl+Alt+Q</kbd> Quad</span>
-        <span><kbd>1/3/7</kbd> Views</span>
         <span><kbd>?</kbd> Help</span>
       </div>
     </footer>
@@ -831,8 +881,19 @@
         <div><kbd>Tab</kbd><span>Edit Mode (Low-Poly)</span></div>
         <div><kbd>Shift+D</kbd><span>Duplicate Selected</span></div>
         <div><kbd>X / Del</kbd><span>Delete Selected</span></div>
+        <div><kbd>Ctrl+K</kbd><span>Command Palette</span></div>
+        <div><kbd>/</kbd><span>Isolate Selected</span></div>
         <div><kbd>Ctrl+Z / Y</kbd><span>Undo / Redo</span></div>
       </div>
+    </div>
+  </div>
+
+  <!-- Command Palette Modal (Ctrl+K) -->
+  <div id="cmdModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop"></div>
+    <div class="modal-content cmd-modal-card">
+      <input type="search" id="cmdSearch" class="cmd-search-input" placeholder="Search commands, tools, exports... (Enter to run)" autocomplete="off" />
+      <div id="cmdList" class="cmd-list"></div>
     </div>
   </div>
 

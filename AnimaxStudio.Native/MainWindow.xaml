@@ -87,7 +87,7 @@
 
   <DockPanel>
     <!-- 1. TOP TOOLBAR -->
-    <Border DockPanel.Dock="Top" Height="42" Background="{DynamicResource PanelBrush}"
+    <Border DockPanel.Dock="Top" Height="38" Background="{DynamicResource PanelBrush}"
             BorderBrush="{DynamicResource BorderBrushTheme}" BorderThickness="0,0,0,1" Padding="8,0">
       <Grid>
         <Grid.ColumnDefinitions>
@@ -98,13 +98,17 @@
 
         <!-- Brand + Native Menu -->
         <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-          <Border Width="26" Height="26" CornerRadius="6" Background="{DynamicResource AccentBrush}" Margin="0,0,8,0">
-            <TextBlock Text="A3D" Foreground="White" FontWeight="Bold" FontSize="10"
-                       HorizontalAlignment="Center" VerticalAlignment="Center" />
-          </Border>
-          <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
-            <TextBlock Text="Animax 3D Studio" FontWeight="Bold" FontSize="12.5" Foreground="{DynamicResource TextStrongBrush}" />
-            <TextBlock Text="Native OpenGL 3.3 Modeling Studio" FontSize="9.5" Foreground="{DynamicResource MutedBrush}" />
+          <Viewbox Width="18" Height="18" Margin="0,0,6,0" VerticalAlignment="Center">
+            <Canvas Width="32" Height="32">
+              <Path Data="M16,3 L27.5,9.5 L27.5,22.5 L16,29 L4.5,22.5 L4.5,9.5 Z"
+                    Stroke="{DynamicResource TextStrongBrush}" StrokeThickness="2" StrokeLineJoin="Round" />
+              <Path Data="M16,16 L27.5,9.5 M16,16 L16,29 M16,16 L4.5,9.5"
+                    Stroke="{DynamicResource AccentBrush}" StrokeThickness="2" StrokeLineJoin="Round" />
+            </Canvas>
+          </Viewbox>
+          <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0">
+            <TextBlock Text="Animax" FontWeight="SemiBold" FontSize="12.5" Foreground="{DynamicResource TextStrongBrush}" />
+            <TextBlock Text=" 3D" FontWeight="Medium" FontSize="12.5" Foreground="{DynamicResource MutedBrush}" />
           </StackPanel>
 
           <Menu Background="Transparent" Foreground="{DynamicResource TextBrush}" VerticalAlignment="Center">
@@ -224,22 +228,56 @@
         <ScrollViewer VerticalScrollBarVisibility="Auto">
           <StackPanel HorizontalAlignment="Center" Margin="0,6">
             <Button x:Name="BtnModeToggle" Content="OBJ" ToolTip="Toggle Object / Edit Mode (Tab)" Click="ToggleEditMode_Click"
-                    Style="{StaticResource ToolRailBtn}" Height="36" Background="{DynamicResource SurfaceBrush}" Foreground="{DynamicResource TextStrongBrush}" />
-            <Separator Background="{DynamicResource BorderBrushTheme}" Margin="4,5" />
-            <Button x:Name="BtnToolMove" Content="G" ToolTip="Move Tool (G)" Click="Tool_Click" Tag="Translate" Style="{StaticResource AccentBtn}" Width="34" Height="32" Padding="0" Margin="0,2" />
-            <Button x:Name="BtnToolRot" Content="R" ToolTip="Rotate Tool (R)" Click="Tool_Click" Tag="Rotate" Style="{StaticResource ToolRailBtn}" />
-            <Button x:Name="BtnToolScale" Content="S" ToolTip="Scale Tool (S)" Click="Tool_Click" Tag="Scale" Style="{StaticResource ToolRailBtn}" />
-            <Separator Background="{DynamicResource BorderBrushTheme}" Margin="4,5" />
-            <Button Content="FRM" ToolTip="Frame Selected (F)" Click="Frame_Click" Style="{StaticResource ToolRailBtn}" />
-            <Button x:Name="BtnSnap" Content="SNP" ToolTip="Snap to Grid" Click="Snap_Click" Style="{StaticResource ToolRailBtn}" />
-            <Button x:Name="BtnBounds" Content="BOX" ToolTip="Bounding Box Helper" Click="Bounds_Click" Style="{StaticResource ToolRailBtn}" />
-            <Button x:Name="BtnRuler" Content="1m" ToolTip="Scale Ruler" Click="Ruler_Click" Style="{StaticResource ToolRailBtn}" />
-            <Separator Background="{DynamicResource BorderBrushTheme}" Margin="4,5" />
-            <Button Content="DUP" ToolTip="Duplicate (Shift+D)" Click="Duplicate_Click" Style="{StaticResource ToolRailBtn}" />
-            <Button Content="DEL" ToolTip="Delete (X)" Click="Delete_Click" Style="{StaticResource ToolRailBtn}" />
-            <Separator Background="{DynamicResource BorderBrushTheme}" Margin="4,5" />
-            <Button Content="UND" ToolTip="Undo (Ctrl+Z)" Click="Undo_Click" Style="{StaticResource ToolRailBtn}" />
-            <Button Content="RED" ToolTip="Redo (Ctrl+Y)" Click="Redo_Click" Style="{StaticResource ToolRailBtn}" />
+                    Style="{StaticResource ToolRailBtn}" Height="34" FontSize="9" FontFamily="Consolas"
+                    Background="{DynamicResource BgBrush}" Foreground="{DynamicResource TextStrongBrush}" />
+            <Separator Background="{DynamicResource BorderBrushTheme}" Margin="6,5" />
+            <Button x:Name="BtnToolMove" ToolTip="Move Tool (G)" Click="Tool_Click" Tag="Translate" Style="{StaticResource AccentBtn}" Width="34" Height="32" Padding="0" Margin="0,2">
+              <Path Data="M5,9 L2,12 L5,15 M9,5 L12,2 L15,5 M15,19 L12,22 L9,19 M19,9 L22,12 L19,15 M2,12 L22,12 M12,2 L12,22"
+                    Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.8" Width="14" Height="14" Stretch="Uniform" />
+            </Button>
+            <Button x:Name="BtnToolRot" ToolTip="Rotate Tool (R)" Click="Tool_Click" Tag="Rotate" Style="{StaticResource ToolRailBtn}">
+              <Path Data="M3,12 A9,9 0 1,0 6,5.3 L3,8 M3,3 L3,8 L8,8"
+                    Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.8" Width="14" Height="14" Stretch="Uniform" />
+            </Button>
+            <Button x:Name="BtnToolScale" ToolTip="Scale Tool (S)" Click="Tool_Click" Tag="Scale" Style="{StaticResource ToolRailBtn}">
+              <Path Data="M15,3 L21,3 L21,9 M9,21 L3,21 L3,15 M21,3 L14,10 M3,21 L10,14"
+                    Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.8" Width="14" Height="14" Stretch="Uniform" />
+            </Button>
+            <Separator Background="{DynamicResource BorderBrushTheme}" Margin="6,5" />
+            <Button ToolTip="Frame Selected (F)" Click="Frame_Click" Style="{StaticResource ToolRailBtn}">
+              <Path Data="M4,8 L4,4 L8,4 M20,8 L20,4 L16,4 M4,16 L4,20 L8,20 M20,16 L20,20 L16,20 M9,12 A3,3 0 1,0 15,12 A3,3 0 1,0 9,12"
+                    Stroke="{DynamicResource TextBrush}" StrokeThickness="1.8" Width="14" Height="14" Stretch="Uniform" />
+            </Button>
+            <Button x:Name="BtnSnap" ToolTip="Snap to Grid" Click="Snap_Click" Style="{StaticResource ToolRailBtn}">
+              <Path Data="M3,3 L10,3 L10,10 L3,10 Z M14,3 L21,3 L21,10 L14,10 Z M3,14 L10,14 L10,21 L3,21 Z M14,14 L21,14 L21,21 L14,21 Z"
+                    Stroke="{DynamicResource TextBrush}" StrokeThickness="1.8" Width="13" Height="13" Stretch="Uniform" />
+            </Button>
+            <Button x:Name="BtnBounds" ToolTip="Bounding Box Helper" Click="Bounds_Click" Style="{StaticResource ToolRailBtn}">
+              <Path Data="M4,4 L20,4 L20,20 L4,20 Z" StrokeDashArray="2 2"
+                    Stroke="{DynamicResource TextBrush}" StrokeThickness="1.8" Width="13" Height="13" Stretch="Uniform" />
+            </Button>
+            <Button x:Name="BtnRuler" ToolTip="Scale Ruler (1.70m)" Click="Ruler_Click" Style="{StaticResource ToolRailBtn}">
+              <Path Data="M6,3 L6,21 M6,6 L11,6 M6,10 L9,10 M6,14 L11,14 M6,18 L9,18 M15,4 L15,20"
+                    Stroke="{DynamicResource TextBrush}" StrokeThickness="1.8" Width="14" Height="14" Stretch="Uniform" />
+            </Button>
+            <Separator Background="{DynamicResource BorderBrushTheme}" Margin="6,5" />
+            <Button ToolTip="Duplicate (Shift+D)" Click="Duplicate_Click" Style="{StaticResource ToolRailBtn}">
+              <Path Data="M9,9 L20,9 L20,20 L9,20 Z M5,15 L4,15 L4,4 L15,4 L15,5"
+                    Stroke="{DynamicResource TextBrush}" StrokeThickness="1.8" Width="13" Height="13" Stretch="Uniform" />
+            </Button>
+            <Button ToolTip="Delete (X)" Click="Delete_Click" Style="{StaticResource ToolRailBtn}">
+              <Path Data="M3,6 L21,6 M8,6 L8,4 L16,4 L16,6 M19,6 L18,20 L6,20 L5,6"
+                    Stroke="#D45B5B" StrokeThickness="1.8" Width="13" Height="13" Stretch="Uniform" />
+            </Button>
+            <Separator Background="{DynamicResource BorderBrushTheme}" Margin="6,5" />
+            <Button ToolTip="Undo (Ctrl+Z)" Click="Undo_Click" Style="{StaticResource ToolRailBtn}">
+              <Path Data="M3,10 L14,10 A5,5 0 0,1 14,20 L9,20 M7,6 L3,10 L7,14"
+                    Stroke="{DynamicResource TextBrush}" StrokeThickness="1.8" Width="13" Height="13" Stretch="Uniform" />
+            </Button>
+            <Button ToolTip="Redo (Ctrl+Y)" Click="Redo_Click" Style="{StaticResource ToolRailBtn}">
+              <Path Data="M21,10 L10,10 A5,5 0 0,0 10,20 L15,20 M17,6 L21,10 L17,14"
+                    Stroke="{DynamicResource TextBrush}" StrokeThickness="1.8" Width="13" Height="13" Stretch="Uniform" />
+            </Button>
           </StackPanel>
         </ScrollViewer>
       </Border>

@@ -26,10 +26,10 @@ public sealed record ThemePreset(
 public sealed class UiThemeConfig
 {
     public string Preset { get; set; } = "blender";
-    public string Accent { get; set; } = "#E87D0D";
-    public string Panel { get; set; } = "#252528";
-    public string Bg { get; set; } = "#1B1B1D";
-    public double FontSize { get; set; } = 12.0;
+    public string Accent { get; set; } = "#D9771C";
+    public string Panel { get; set; } = "#1C1D20";
+    public string Bg { get; set; } = "#141517";
+    public double FontSize { get; set; } = 11.5;
 }
 
 public static class ThemeManager
@@ -41,7 +41,7 @@ public static class ThemeManager
 
     public static readonly Dictionary<string, ThemePreset> Presets = new()
     {
-        ["blender"] = new("blender", "Blender Dark", "#1B1B1D", "#252528", "#1F1F23", "#333338", "#3F3F46", "#E87D0D", "#E5E7EB", "#9CA3AF", "#131316", false),
+        ["blender"] = new("blender", "Blender Dark", "#141517", "#1C1D20", "#18191C", "#25272B", "#303238", "#D9771C", "#D6D8DC", "#7F848F", "#111214", false),
         ["marmoset"] = new("marmoset", "Marmoset Slate", "#141821", "#1C2230", "#171C28", "#283044", "#343F58", "#3B82F6", "#E2E8F0", "#94A3B8", "#0F131B", false),
         ["unreal"] = new("unreal", "Unreal Graphite", "#111215", "#191B20", "#14161A", "#252830", "#323642", "#0EA5E9", "#F1F5F9", "#94A3B8", "#0B0C0E", false),
         ["emerald"] = new("emerald", "Emerald Studio", "#121916", "#1A2420", "#151E1A", "#25332D", "#31443C", "#10B981", "#E6F4EE", "#8FB3A4", "#0D1210", false),

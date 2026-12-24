@@ -3,7 +3,6 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
 import { HDRLoader } from "three/addons/loaders/HDRLoader.js";
 import { EXRLoader } from "three/addons/loaders/EXRLoader.js";
-import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 
 import { translate, applyDomTranslations } from "./i18n.js";
 import { createAxisGizmo } from "./axisGizmo.js";
@@ -143,12 +142,111 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x1d2026);
+scene.background = new THREE.Color(0x141517);
+
+function buildSoftboxStudioEnvironment(pmremGen) {
+  const envScene = new THREE.Scene();
+  envScene.background = new THREE.Color(0x141517);
+
+  const addPanel = (color, intensity, pos, scale, rot = [0, 0, 0]) => {
+    const geo = new THREE.PlaneGeometry(1, 1);
+    const mat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(color).multiplyScalar(intensity),
+      side: THREE.DoubleSide,
+    });
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(...pos);
+    m.scale.set(...scale);
+    m.rotation.set(...rot);
+    envScene.add(m);
+  };
+
+  // Photographic 5-panel softbox studio rig
+  addPanel(0xfff1e2, 4.0, [2.6, 2.0, 3.2], [2.4, 3.6, 1], [0, -0.62, 0]);
+  addPanel(0xc8dcf7, 2.0, [-3.0, 1.8, 2.4], [2.8, 3.4, 1], [0, 0.72, 0]);
+  addPanel(0xfff5e8, 2.2, [0.0, 4.2, 1.2], [3.6, 2.4, 1], [Math.PI / 2, 0, 0]);
+  addPanel(0xffe1c8, 3.2, [0.0, 2.4, -3.6], [4.5, 1.4, 1], [0, 0, 0]);
+  addPanel(0x3a3734, 0.85, [0.0, -2.5, 0.0], [6.0, 6.0, 1], [-Math.PI / 2, 0, 0]);
+
+  const rt = pmremGen.fromScene(envScene, 0.05);
+  envScene.traverse((o) => {
+    if (o.isMesh) {
+      o.geometry.dispose();
+      o.material.dispose();
+    }
+  });
+  return rt.texture;
+}
 
 const pmrem = new THREE.PMREMGenerator(renderer);
-const defaultEnvTexture = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+const defaultEnvTexture = buildSoftboxStudioEnvironment(pmrem);
 scene.environment = defaultEnvTexture;
-scene.environmentIntensity = 0.55;
+scene.environmentIntensity = 0.65;
+
+// Subtle curved studio halo dome (BackSide gradient shader)
+const backdropUniforms = {
+  uEdgeColor: { value: new THREE.Color(0x111216) },
+  uHaloColor: { value: new THREE.Color(0x272a33) },
+  uHaloStrength: { value: 0.92 },
+};
+const backdropDome = new THREE.Mesh(
+  new THREE.SphereGeometry(42, 36, 24),
+  new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    uniforms: backdropUniforms,
+    vertexShader: `
+      varying vec3 vWorldPos;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uEdgeColor;
+      uniform vec3 uHaloColor;
+      uniform float uHaloStrength;
+      varying vec3 vWorldPos;
+      void main() {
+        vec3 d = normalize(vWorldPos - vec3(0.0, 1.0, 0.0));
+        vec3 centerDir = normalize(vec3(0.0, 0.06, -1.0));
+        float halo = smoothstep(0.04, 0.98, max(0.0, dot(d, centerDir)));
+        float vGrad = smoothstep(-0.6, 0.8, d.y);
+        float mixAmt = clamp(pow(halo, 1.5) * uHaloStrength * 0.92 + (1.0 - halo) * (1.0 - vGrad) * 0.08, 0.0, 1.0);
+        vec3 col = mix(uEdgeColor, uHaloColor, mixAmt);
+        gl_FragColor = vec4(col, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+  })
+);
+backdropDome.name = "Studio_BackdropDome";
+scene.add(backdropDome);
+
+let gridHelper = null;
+
+function syncBackdropFromColor(color) {
+  const base = color.clone ? color.clone() : new THREE.Color(color);
+  const hsl = {};
+  base.getHSL(hsl);
+  const isLight = hsl.l > 0.55;
+  backdropUniforms.uEdgeColor.value.copy(base).multiplyScalar(isLight ? 0.88 : 0.78);
+  const halo = base.clone();
+  if (isLight) {
+    halo.setHSL(hsl.h, Math.max(0.04, hsl.s * 0.7), Math.min(0.96, hsl.l + 0.1));
+  } else {
+    halo.setHSL(hsl.h, Math.max(0.05, hsl.s * 1.15), Math.min(0.32, hsl.l + 0.1));
+  }
+  backdropUniforms.uHaloColor.value.copy(halo);
+  viewportWrap.classList.toggle("light-vp", isLight);
+  if (gridHelper?.material?.uniforms) {
+    gridHelper.material.uniforms.uMinorColor.value.setHex(isLight ? 0x9aa3b2 : 0x3a3e49);
+    gridHelper.material.uniforms.uMajorColor.value.setHex(isLight ? 0x647084 : 0x525866);
+  }
+}
+syncBackdropFromColor(scene.background);
 
 const camera = new THREE.PerspectiveCamera(36, 1, 0.05, 120);
 camera.position.set(1.25, 1.32, 2.75);
@@ -228,7 +326,7 @@ transformControls.addEventListener("objectChange", () => {
 const hemiLight = new THREE.HemisphereLight(0xf3f7ff, 0x262933, 0.65);
 scene.add(hemiLight);
 
-const keyLight = new THREE.DirectionalLight(0xfff6ea, 2.1);
+const keyLight = new THREE.DirectionalLight(0xfff4e8, 2.25);
 keyLight.position.set(2.4, 3.6, 2.8);
 keyLight.castShadow = true;
 keyLight.shadow.mapSize.set(2048, 2048);
@@ -239,15 +337,42 @@ keyLight.shadow.camera.right = 2.4;
 keyLight.shadow.camera.top = 2.8;
 keyLight.shadow.camera.bottom = -0.6;
 keyLight.shadow.bias = -0.0005;
+keyLight.shadow.radius = 3.2;
 scene.add(keyLight);
 
-const fillLight = new THREE.DirectionalLight(0xbcd6ff, 0.9);
+const fillLight = new THREE.DirectionalLight(0xc2d4f2, 0.92);
 fillLight.position.set(-2.6, 1.9, 1.8);
 scene.add(fillLight);
 
-const rimLight = new THREE.DirectionalLight(0x7fb4ff, 1.45);
-rimLight.position.set(-1.2, 2.4, -2.8);
+// Dual rim lights carve silhouette cleanly off studio backdrops
+const rimLight = new THREE.DirectionalLight(0xffe1c8, 1.85);
+rimLight.position.set(-1.5, 2.4, -2.8);
 scene.add(rimLight);
+
+const rimLight2 = new THREE.DirectionalLight(0xa5c0f0, 0.95);
+rimLight2.position.set(2.0, 2.0, -2.6);
+scene.add(rimLight2);
+
+const contactShadowTex = (() => {
+  const c = document.createElement("canvas");
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext("2d");
+  const g = ctx.createRadialGradient(128, 128, 8, 128, 128, 124);
+  g.addColorStop(0.0, "rgba(6, 6, 8, 0.55)");
+  g.addColorStop(0.45, "rgba(6, 6, 8, 0.2)");
+  g.addColorStop(1.0, "rgba(6, 6, 8, 0.0)");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 256, 256);
+  return new THREE.CanvasTexture(c);
+})();
+const contactShadowDisc = new THREE.Mesh(
+  new THREE.PlaneGeometry(2.2, 2.2),
+  new THREE.MeshBasicMaterial({ map: contactShadowTex, transparent: true, depthWrite: false })
+);
+contactShadowDisc.rotation.x = -Math.PI / 2;
+contactShadowDisc.position.y = 0.0002;
+scene.add(contactShadowDisc);
 
 const shadowCatcher = new THREE.Mesh(
   new THREE.PlaneGeometry(12, 12),
@@ -258,12 +383,75 @@ shadowCatcher.position.y = 0.0005;
 shadowCatcher.receiveShadow = true;
 scene.add(shadowCatcher);
 
-const gridHelper = new THREE.GridHelper(12, 24, 0x3b4354, 0x262b36);
-gridHelper.position.y = 0.001;
+function createInfiniteFadeGrid() {
+  const mat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uMinorColor: { value: new THREE.Color(0x3a3e49) },
+      uMajorColor: { value: new THREE.Color(0x525866) },
+      uAxisX: { value: new THREE.Color(0xb85959) },
+      uAxisZ: { value: new THREE.Color(0x4d7fb8) },
+      uFadeRadius: { value: 9.0 },
+    },
+    vertexShader: `
+      varying vec3 vWorldPos;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uMinorColor;
+      uniform vec3 uMajorColor;
+      uniform vec3 uAxisX;
+      uniform vec3 uAxisZ;
+      uniform float uFadeRadius;
+      varying vec3 vWorldPos;
+
+      float gridLine(vec2 coord, float scale, float lineWidth) {
+        vec2 p = coord / scale;
+        vec2 grid = abs(fract(p - 0.5) - 0.5) / max(fwidth(p), vec2(0.0001));
+        float d = min(grid.x, grid.y);
+        return 1.0 - min(d / lineWidth, 1.0);
+      }
+
+      void main() {
+        float dist = length(vWorldPos.xz);
+        float fade = 1.0 - smoothstep(uFadeRadius * 0.35, uFadeRadius, dist);
+        if (fade <= 0.002) discard;
+
+        float minor = gridLine(vWorldPos.xz, 0.25, 1.0) * 0.28;
+        float major = gridLine(vWorldPos.xz, 1.0, 1.25) * 0.52;
+
+        vec2 axisDist = abs(vWorldPos.xz) / max(fwidth(vWorldPos.xz), vec2(0.0001));
+        float xAxis = 1.0 - min(axisDist.y / 1.5, 1.0);
+        float zAxis = 1.0 - min(axisDist.x / 1.5, 1.0);
+
+        vec3 col = mix(uMinorColor, uMajorColor, clamp(major * 1.4, 0.0, 1.0));
+        float alpha = max(minor, major);
+        if (xAxis > 0.02) { col = mix(col, uAxisX, xAxis * 0.85); alpha = max(alpha, xAxis * 0.65); }
+        if (zAxis > 0.02) { col = mix(col, uAxisZ, zAxis * 0.85); alpha = max(alpha, zAxis * 0.65); }
+
+        gl_FragColor = vec4(col, alpha * fade);
+      }
+    `,
+  });
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(24, 24), mat);
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.position.y = 0.001;
+  mesh.name = "Studio_InfiniteGrid";
+  return mesh;
+}
+
+gridHelper = createInfiniteFadeGrid();
 scene.add(gridHelper);
 
-const axesHelper = new THREE.AxesHelper(1.2);
+const axesHelper = new THREE.AxesHelper(0.45);
 axesHelper.position.y = 0.003;
+axesHelper.visible = false;
 scene.add(axesHelper);
 
 const exactBoundsBox = new THREE.Box3Helper(new THREE.Box3(), 0x38bdf8);
@@ -321,14 +509,14 @@ function createDefaultPedestal() {
   group.userData.isPedestal = true;
   group.userData.primitiveType = "pedestal";
 
-  const topMat = new THREE.MeshStandardMaterial({ color: 0x626c88, roughness: 0.45, metalness: 0.15 });
+  const topMat = new THREE.MeshStandardMaterial({ color: 0x2c2f36, roughness: 0.58, metalness: 0.12 });
   const top = new THREE.Mesh(new THREE.CylinderGeometry(0.76, 0.79, 0.05, 64), topMat);
   top.position.y = 0.025;
   top.receiveShadow = true;
   top.userData.originalMaterial = topMat;
   group.add(top);
 
-  const rimMat = new THREE.MeshStandardMaterial({ color: 0x8693b8, roughness: 0.35, metalness: 0.3 });
+  const rimMat = new THREE.MeshStandardMaterial({ color: 0x454a54, roughness: 0.42, metalness: 0.32 });
   const rim = new THREE.Mesh(new THREE.TorusGeometry(0.765, 0.012, 16, 64), rimMat);
   rim.rotation.x = Math.PI / 2;
   rim.position.y = 0.048;
@@ -665,8 +853,8 @@ function resetEnvironmentToDefault() {
     state.customEnvMap = null;
   }
   scene.environment = defaultEnvTexture;
-  document.getElementById("hdriStatusLabel").textContent = "RoomEnvironment (Built-in)";
-  showToast("Reset to built-in Studio Environment");
+  document.getElementById("hdriStatusLabel").textContent = "Studio Softbox Rig (Built-in)";
+  showToast("Reset to built-in Studio Softbox Environment");
 }
 
 // ==================== MEMORY-SAFE DISPOSAL & REGISTRATION ====================
@@ -996,12 +1184,20 @@ function applyHistoryAction(action, isUndo) {
   }
 }
 
+function describeHistoryAction(action) {
+  const name = action.object?.name || "Object";
+  if (action.type === "transform") return `Transform ${name}`;
+  if (action.type === "add") return `Add ${name}`;
+  if (action.type === "delete") return `Delete ${name}`;
+  return name;
+}
+
 function undo() {
   const action = state.undoStack.pop();
   if (!action) return showToast("Nothing to undo");
   state.redoStack.push(action);
   applyHistoryAction(action, true);
-  showToast("Undo");
+  showToast(`Undo: ${describeHistoryAction(action)}`);
 }
 
 function redo() {
@@ -1009,7 +1205,7 @@ function redo() {
   if (!action) return showToast("Nothing to redo");
   state.undoStack.push(action);
   applyHistoryAction(action, false);
-  showToast("Redo");
+  showToast(`Redo: ${describeHistoryAction(action)}`);
 }
 
 // ==================== EDIT MODE (WITH SINGLE-CHILD GROUP SUPPORT & CLEAN DISPOSE) ====================
@@ -1097,6 +1293,9 @@ function applyModifiersToSelected() {
 }
 
 // ==================== OUTLINER ====================
+const outlinerSearch = document.getElementById("outlinerSearch");
+outlinerSearch.addEventListener("input", () => renderOutliner());
+
 function renderOutliner() {
   renderSceneOutliner({
     outlinerList,
@@ -1104,6 +1303,7 @@ function renderOutliner() {
     sceneObjects: state.sceneObjects,
     selectedObject: state.selectedObject,
     heroCharacterObject,
+    searchQuery: outlinerSearch.value || "",
     onSelect: (obj) => selectObject(obj),
     onToggleVisibility: (obj) => {
       obj.visible = !obj.visible;
@@ -1395,10 +1595,10 @@ function toggleQuadView() {
 function applyLightingPreset(name) {
   state.lighting = name;
   const presets = {
-    studio: { hemi: [0xf3f7ff, 0x262933, 0.65], key: [0xfff6ea, 2.1, [2.4, 3.6, 2.8]], fill: [0xbcd6ff, 0.9], rim: [0x7fb4ff, 1.45], env: 0.55 },
-    daylight: { hemi: [0xffffff, 0x45526c, 0.95], key: [0xfffdf7, 2.6, [3.0, 4.2, 3.0]], fill: [0xcfe6ff, 1.25], rim: [0xe6f2ff, 1.1], env: 0.75 },
-    dramatic: { hemi: [0x90a8d8, 0x11131a, 0.3], key: [0xffeed8, 2.7, [2.8, 3.4, 1.5]], fill: [0x3d5c94, 0.45], rim: [0x58b8ff, 3.1], env: 0.3 },
-    sunset: { hemi: [0xffcfb0, 0x2c2238, 0.6], key: [0xff9e5e, 2.5, [3.2, 2.2, 2.4]], fill: [0x93a8ff, 0.8], rim: [0xffcb82, 2.0], env: 0.45 },
+    studio: { hemi: [0xd9dce6, 0x261f1e, 0.58], key: [0xfff0df, 2.25, [2.4, 3.6, 2.8]], fill: [0xc2d4f2, 0.92], rim: [0xffe1c8, 1.85], rim2: [0xa5c0f0, 0.95], env: 0.65 },
+    daylight: { hemi: [0xffffff, 0x45526c, 0.95], key: [0xfffdf7, 2.6, [3.0, 4.2, 3.0]], fill: [0xcfe6ff, 1.25], rim: [0xe6f2ff, 1.15], rim2: [0xdbe8ff, 0.65], env: 0.78 },
+    dramatic: { hemi: [0x90a8d8, 0x11131a, 0.28], key: [0xffeed8, 2.75, [2.8, 3.4, 1.5]], fill: [0x3d5c94, 0.42], rim: [0x58b8ff, 3.1], rim2: [0xffa970, 1.1], env: 0.32 },
+    sunset: { hemi: [0xffcfb0, 0x2c2238, 0.58], key: [0xff9e5e, 2.5, [3.2, 2.2, 2.4]], fill: [0x93a8ff, 0.78], rim: [0xffcb82, 2.15], rim2: [0xf0d6c2, 0.85], env: 0.48 },
   };
   const p = presets[name] || presets.studio;
   hemiLight.color.setHex(p.hemi[0]);
@@ -1411,7 +1611,10 @@ function applyLightingPreset(name) {
   fillLight.intensity = p.fill[1];
   rimLight.color.setHex(p.rim[0]);
   rimLight.intensity = p.rim[1];
+  rimLight2.color.setHex(p.rim2[0]);
+  rimLight2.intensity = p.rim2[1];
   scene.environmentIntensity = p.env;
+  syncBackdropFromColor(scene.background);
 
   document.getElementById("worldAmbient").value = p.hemi[2];
   document.getElementById("valWorldAmbient").textContent = p.hemi[2].toFixed(2);
@@ -1675,6 +1878,7 @@ function loadStudioSetupJSON(file) {
       const data = JSON.parse(e.target.result);
       if (data.background) {
         scene.background.set(data.background);
+        syncBackdropFromColor(scene.background);
         document.getElementById("worldBg").value = data.background;
       }
       if (data.lighting) applyLightingPreset(data.lighting);
@@ -1829,6 +2033,7 @@ window.addEventListener("pointerup", () => {
   if (!isResizingInspector) return;
   isResizingInspector = false;
   inspectorResizer.classList.remove("dragging");
+  saveUiLayoutState();
 });
 
 // ==================== VIEWPORT PICKING & VERTEX PAINTING ====================
@@ -2055,6 +2260,57 @@ function setTransformTool(tool) {
   document.querySelectorAll("[data-tool]").forEach((b) => b.classList.toggle("active", b.dataset.tool === tool));
 }
 document.querySelectorAll("[data-tool]").forEach((btn) => btn.addEventListener("click", () => setTransformTool(btn.dataset.tool)));
+let transformSpace = "world";
+document.getElementById("btnSpaceToggle").addEventListener("click", (e) => {
+  transformSpace = transformSpace === "world" ? "local" : "world";
+  transformControls.setSpace(transformSpace);
+  document.getElementById("labelSpaceShort").textContent = transformSpace === "world" ? "WLD" : "LCL";
+  e.currentTarget.classList.toggle("active", transformSpace === "local");
+  showToast(`Transform Space: ${transformSpace === "world" ? "World" : "Local"}`);
+});
+
+// Blender/Unreal-style horizontal drag scrubbing on X/Y/Z labels
+document.querySelectorAll(".xyz span").forEach((labelEl) => {
+  const input = labelEl.nextElementSibling;
+  if (!input || input.tagName !== "INPUT") return;
+  labelEl.title = "Drag left/right to scrub (hold Shift for fine control)";
+  labelEl.addEventListener("pointerdown", (e) => {
+    if (!state.selectedObject) return;
+    e.preventDefault();
+    const startX = e.clientX;
+    const startVal = parseFloat(input.value) || 0;
+    const step = parseFloat(input.step) || 0.05;
+    const before = captureTransform(state.selectedObject);
+    let moved = false;
+
+    const onMove = (ev) => {
+      const dx = ev.clientX - startX;
+      if (Math.abs(dx) > 1) moved = true;
+      const mult = ev.shiftKey ? 0.1 : 1.0;
+      const next = startVal + dx * step * 0.25 * mult;
+      input.value = step >= 1 ? next.toFixed(1) : next.toFixed(2);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      if (moved && state.selectedObject) {
+        pushUndo({
+          type: "transform",
+          object: state.selectedObject,
+          before,
+          after: captureTransform(state.selectedObject),
+        });
+        refreshEngineAndCodeIfVisible();
+      }
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  });
+});
+
 document.getElementById("btnModeToggle").addEventListener("click", toggleEditMode);
 document.getElementById("btnExitEdit").addEventListener("click", exitEditMode);
 document.getElementById("btnFrame").addEventListener("click", frameSelectedObject);
@@ -2078,7 +2334,36 @@ document.getElementById("btnDelete").addEventListener("click", deleteSelectedObj
 document.getElementById("btnUndo").addEventListener("click", undo);
 document.getElementById("btnRedo").addEventListener("click", redo);
 
-function switchInspectorTab(tabKey) {
+const UI_STATE_KEY = "animax_ui_state_v1";
+
+function loadUiLayoutState() {
+  try {
+    return JSON.parse(localStorage.getItem(UI_STATE_KEY) || "{}") || {};
+  } catch {
+    return {};
+  }
+}
+
+function saveUiLayoutState(patch = {}) {
+  try {
+    const prev = loadUiLayoutState();
+    const openMap = {};
+    document.querySelectorAll(".tabs-body details.card-mini").forEach((d, idx) => {
+      openMap[idx] = d.open;
+    });
+    const next = {
+      ...prev,
+      width: inspectorSidebar.style.width || prev.width || "",
+      sections: openMap,
+      ...patch,
+    };
+    localStorage.setItem(UI_STATE_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function switchInspectorTab(tabKey, persist = true) {
   document.querySelectorAll(".tab-btn").forEach((tBtn) => tBtn.classList.toggle("active", tBtn.dataset.tab === tabKey));
   document.querySelectorAll(".tab-panel").forEach((p) => p.classList.add("hidden"));
   const panel = document.getElementById(`tab-${tabKey}`);
@@ -2087,7 +2372,23 @@ function switchInspectorTab(tabKey) {
     refreshEngineAudit();
     refreshCodeBridge();
   }
+  if (persist) saveUiLayoutState({ activeTab: tabKey });
 }
+
+document.querySelectorAll(".tabs-body details.card-mini").forEach((d) => {
+  d.addEventListener("toggle", () => saveUiLayoutState());
+});
+
+(() => {
+  const saved = loadUiLayoutState();
+  if (saved.width) inspectorSidebar.style.width = saved.width;
+  if (saved.sections && typeof saved.sections === "object") {
+    document.querySelectorAll(".tabs-body details.card-mini").forEach((d, idx) => {
+      if (typeof saved.sections[idx] === "boolean") d.open = saved.sections[idx];
+    });
+  }
+  if (saved.activeTab) switchInspectorTab(saved.activeTab, false);
+})();
 
 document.querySelectorAll(".tab-btn").forEach((tab) => {
   tab.addEventListener("click", () => switchInspectorTab(tab.dataset.tab));
@@ -2486,12 +2787,14 @@ document.getElementById("worldSun").addEventListener("input", (e) => {
 });
 document.getElementById("worldBg").addEventListener("input", (e) => {
   scene.background.set(e.target.value);
+  syncBackdropFromColor(scene.background);
   refreshEngineAndCodeIfVisible();
 });
 document.getElementById("bgGroup").addEventListener("click", (e) => {
   const chip = e.target.closest("[data-bg]");
   if (!chip) return;
   scene.background.set(chip.dataset.bg);
+  syncBackdropFromColor(scene.background);
   document.getElementById("worldBg").value = chip.dataset.bg;
   document.querySelectorAll("#bgGroup .chip").forEach((c) => c.classList.toggle("active", c === chip));
   refreshEngineAndCodeIfVisible();
@@ -2516,7 +2819,165 @@ document.getElementById("textureGrid").addEventListener("click", (e) => {
 document.getElementById("texModalClose").addEventListener("click", () => texModal.classList.add("hidden"));
 texModal.querySelector(".modal-backdrop").addEventListener("click", () => texModal.classList.add("hidden"));
 
+// ==================== ISOLATE SELECTED (/) ====================
+let isolatePrevVis = null;
+function toggleIsolateSelected() {
+  if (isolatePrevVis) {
+    state.sceneObjects.forEach((obj) => {
+      if (isolatePrevVis.has(obj)) obj.visible = isolatePrevVis.get(obj);
+    });
+    isolatePrevVis = null;
+    recomputeCachedSceneStats();
+    renderOutliner();
+    showToast("Isolate OFF: restored scene visibility");
+    return;
+  }
+  const target = state.selectedObject;
+  if (!target) return showToast("Select an object to isolate", "error");
+  isolatePrevVis = new Map();
+  state.sceneObjects.forEach((obj) => {
+    isolatePrevVis.set(obj, obj.visible);
+    if (obj !== target && !obj.isPointLight) obj.visible = false;
+  });
+  target.visible = true;
+  recomputeCachedSceneStats();
+  renderOutliner();
+  frameSelectedObject();
+  showToast(`Isolate ON: ${target.name} (press / to exit)`);
+}
+
+// ==================== COMMAND PALETTE (Ctrl+K) ====================
+const cmdModal = document.getElementById("cmdModal");
+const cmdSearch = document.getElementById("cmdSearch");
+const cmdList = document.getElementById("cmdList");
+let cmdFiltered = [];
+let cmdActiveIdx = 0;
+
+const COMMANDS = [
+  { label: "Add Humanoid Blockout", cat: "Create", run: () => spawnPrefabObject("humanoid") },
+  { label: "Add Modular Sword", cat: "Create", run: () => spawnPrefabObject("sword") },
+  { label: "Add Stylized Tree", cat: "Create", run: () => spawnPrefabObject("tree") },
+  { label: "Add Stylized Rock", cat: "Create", run: () => spawnPrefabObject("rock") },
+  { label: "Add Cube", cat: "Add", run: () => document.querySelector('[data-add="cube"]')?.click() },
+  { label: "Add UV Sphere", cat: "Add", run: () => document.querySelector('[data-add="sphere"]')?.click() },
+  { label: "Add Cylinder", cat: "Add", run: () => document.querySelector('[data-add="cylinder"]')?.click() },
+  { label: "Add Torus", cat: "Add", run: () => document.querySelector('[data-add="torus"]')?.click() },
+  { label: "Add Point Light", cat: "Light", run: () => document.querySelector('[data-add="pointlight"]')?.click() },
+  { label: "Frame Selected (F)", cat: "View", run: () => frameSelectedObject() },
+  { label: "Toggle Isolate Selected (/)", cat: "View", run: () => toggleIsolateSelected() },
+  { label: "Toggle Quad-View (Ctrl+Alt+Q)", cat: "View", run: () => toggleQuadView() },
+  { label: "Camera: Hero 3/4", cat: "Camera", run: () => applyCameraPreset("hero") },
+  { label: "Camera: Front (1)", cat: "Camera", run: () => applyCameraPreset("front") },
+  { label: "Camera: Right (3)", cat: "Camera", run: () => applyCameraPreset("right") },
+  { label: "Camera: Top (7)", cat: "Camera", run: () => applyCameraPreset("top") },
+  { label: "Tool: Move (G)", cat: "Tool", run: () => setTransformTool("translate") },
+  { label: "Tool: Rotate (R)", cat: "Tool", run: () => setTransformTool("rotate") },
+  { label: "Tool: Scale (S)", cat: "Tool", run: () => setTransformTool("scale") },
+  { label: "Toggle Edit Mode (Tab)", cat: "Tool", run: () => toggleEditMode() },
+  { label: "Toggle World / Local Space", cat: "Tool", run: () => document.getElementById("btnSpaceToggle").click() },
+  { label: "Snap Selected to Floor", cat: "Transform", run: () => document.getElementById("btnSnapFloor").click() },
+  { label: "Duplicate Selected (Shift+D)", cat: "Object", run: () => duplicateSelectedObject() },
+  { label: "Delete Selected (X)", cat: "Object", run: () => deleteSelectedObject() },
+  { label: "Subdivide Mesh (1->4)", cat: "Mesh", run: () => document.getElementById("btnMeshSubdivide").click() },
+  { label: "Smooth Mesh", cat: "Mesh", run: () => document.getElementById("btnMeshSmooth").click() },
+  { label: "Auto Box UV Projection", cat: "Mesh", run: () => document.getElementById("btnMeshAutoUv").click() },
+  { label: "Center Pivot to Bounds", cat: "Mesh", run: () => document.getElementById("btnMeshCenterPivot").click() },
+  { label: "Normalize Scale (1.70m)", cat: "Mesh", run: () => document.getElementById("btnNormalizeScale").click() },
+  { label: "Shading: Material PBR", cat: "Shading", run: () => document.querySelector('[data-shading="pbr"]')?.click() },
+  { label: "Shading: Clay", cat: "Shading", run: () => document.querySelector('[data-shading="clay"]')?.click() },
+  { label: "Shading: MatCap", cat: "Shading", run: () => document.querySelector('[data-shading="matcap"]')?.click() },
+  { label: "Shading: Wireframe", cat: "Shading", run: () => document.querySelector('[data-shading="wireframe"]')?.click() },
+  { label: "Shading: Normal", cat: "Shading", run: () => document.querySelector('[data-shading="normal"]')?.click() },
+  { label: "Shading: UV Checker", cat: "Shading", run: () => document.querySelector('[data-shading="uv"]')?.click() },
+  { label: "Capture PNG Snapshot", cat: "Export", run: () => document.getElementById("captureBtn").click() },
+  { label: "Render 4-in-1 Model Sheet", cat: "Export", run: () => document.getElementById("sheetBtn").click() },
+  { label: "Export .GLB Binary", cat: "Export", run: () => document.querySelector('[data-action="export-glb"]')?.click() },
+  { label: "Export .OBJ Wavefront", cat: "Export", run: () => document.querySelector('[data-action="export-obj"]')?.click() },
+  { label: "Export .STL (3D Print)", cat: "Export", run: () => document.querySelector('[data-action="export-stl"]')?.click() },
+  { label: "Customize UI Theme", cat: "UI", run: () => document.getElementById("themeBtn").click() },
+  { label: "Keyboard Shortcuts (?)", cat: "Help", run: () => helpModal.classList.remove("hidden") },
+  { label: "Undo (Ctrl+Z)", cat: "History", run: () => undo() },
+  { label: "Redo (Ctrl+Y)", cat: "History", run: () => redo() },
+];
+
+function renderCommandPalette() {
+  const q = cmdSearch.value.trim().toLowerCase();
+  cmdFiltered = q ? COMMANDS.filter((c) => c.label.toLowerCase().includes(q) || c.cat.toLowerCase().includes(q)) : COMMANDS;
+  if (cmdActiveIdx >= cmdFiltered.length) cmdActiveIdx = 0;
+  cmdList.innerHTML = "";
+  if (!cmdFiltered.length) {
+    const empty = document.createElement("div");
+    empty.className = "cmd-empty";
+    empty.textContent = "No matching commands";
+    cmdList.appendChild(empty);
+    return;
+  }
+  cmdFiltered.forEach((cmd, idx) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `cmd-item${idx === cmdActiveIdx ? " active" : ""}`;
+    btn.innerHTML = `<span>${cmd.label}</span><span class="cmd-item-cat">${cmd.cat}</span>`;
+    btn.addEventListener("mouseenter", () => {
+      cmdActiveIdx = idx;
+      cmdList.querySelectorAll(".cmd-item").forEach((el, i) => el.classList.toggle("active", i === idx));
+    });
+    btn.addEventListener("click", () => {
+      closeCommandPalette();
+      cmd.run();
+    });
+    cmdList.appendChild(btn);
+  });
+}
+
+function openCommandPalette() {
+  cmdModal.classList.remove("hidden");
+  cmdSearch.value = "";
+  cmdActiveIdx = 0;
+  renderCommandPalette();
+  setTimeout(() => cmdSearch.focus(), 10);
+}
+
+function closeCommandPalette() {
+  cmdModal.classList.add("hidden");
+}
+
+document.getElementById("cmdBtn").addEventListener("click", openCommandPalette);
+cmdModal.querySelector(".modal-backdrop").addEventListener("click", closeCommandPalette);
+cmdSearch.addEventListener("input", () => {
+  cmdActiveIdx = 0;
+  renderCommandPalette();
+});
+cmdSearch.addEventListener("keydown", (e) => {
+  if (e.key === "ArrowDown") {
+    e.preventDefault();
+    if (cmdFiltered.length) cmdActiveIdx = (cmdActiveIdx + 1) % cmdFiltered.length;
+    renderCommandPalette();
+    cmdList.querySelector(".cmd-item.active")?.scrollIntoView({ block: "nearest" });
+  } else if (e.key === "ArrowUp") {
+    e.preventDefault();
+    if (cmdFiltered.length) cmdActiveIdx = (cmdActiveIdx - 1 + cmdFiltered.length) % cmdFiltered.length;
+    renderCommandPalette();
+    cmdList.querySelector(".cmd-item.active")?.scrollIntoView({ block: "nearest" });
+  } else if (e.key === "Enter") {
+    e.preventDefault();
+    const chosen = cmdFiltered[cmdActiveIdx];
+    if (chosen) {
+      closeCommandPalette();
+      chosen.run();
+    }
+  } else if (e.key === "Escape") {
+    e.preventDefault();
+    closeCommandPalette();
+  }
+});
+
 window.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+    e.preventDefault();
+    if (cmdModal.classList.contains("hidden")) openCommandPalette();
+    else closeCommandPalette();
+    return;
+  }
   if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return;
   const key = e.key.toLowerCase();
 
@@ -2538,6 +2999,12 @@ window.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     helpModal.classList.add("hidden");
     themeModal.classList.add("hidden");
+    closeCommandPalette();
+    return;
+  }
+  if (e.key === "/") {
+    e.preventDefault();
+    toggleIsolateSelected();
     return;
   }
   if (e.key === "?" || (e.shiftKey && key === "/")) {

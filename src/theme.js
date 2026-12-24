@@ -3,15 +3,16 @@ const STORAGE_KEY = "animax_ui_theme_v1";
 export const THEME_PRESETS = {
   blender: {
     label: "Blender Dark",
-    bg: "#1b1b1d",
-    panel: "#252528",
-    panelAlt: "#1f1f23",
-    surface: "#333338",
-    border: "#3f3f46",
-    accent: "#e87d0d",
-    text: "#e5e7eb",
-    muted: "#9ca3af",
-    codeBg: "#131316",
+    bg: "#141517",
+    panel: "#1c1d20",
+    panelAlt: "#18191c",
+    surface: "#25272b",
+    border: "rgba(255, 255, 255, 0.08)",
+    borderStrong: "rgba(255, 255, 255, 0.14)",
+    accent: "#d9771c",
+    text: "#d6d8dc",
+    muted: "#7f848f",
+    codeBg: "#111214",
     isLight: false,
   },
   marmoset: {
@@ -137,17 +138,18 @@ export function applyUiTheme(config, persist = true) {
 
   root.style.setProperty("--bg", bg);
   root.style.setProperty("--panel", panel);
-  root.style.setProperty("--panel-alt", config.panel ? adjustHexBrightness(panel, base.isLight ? -8 : -6) : base.panelAlt);
-  root.style.setProperty("--surface", config.panel ? adjustHexBrightness(panel, panelShift) : base.surface);
-  root.style.setProperty("--border", config.panel ? adjustHexBrightness(panel, base.isLight ? -28 : 24) : base.border);
+  root.style.setProperty("--panel-alt", config.panel && config.panel !== base.panel ? adjustHexBrightness(panel, base.isLight ? -8 : -5) : base.panelAlt);
+  root.style.setProperty("--surface", config.panel && config.panel !== base.panel ? adjustHexBrightness(panel, panelShift) : base.surface);
+  root.style.setProperty("--border", base.isLight ? "rgba(15, 23, 42, 0.11)" : "rgba(255, 255, 255, 0.08)");
+  root.style.setProperty("--border-strong", base.borderStrong || (base.isLight ? "rgba(15, 23, 42, 0.2)" : "rgba(255, 255, 255, 0.14)"));
   root.style.setProperty("--accent", accent);
   root.style.setProperty("--accent-hover", hoverAccent);
-  root.style.setProperty("--accent-soft", hexToRgba(accent, 0.22));
+  root.style.setProperty("--accent-soft", hexToRgba(accent, 0.16));
   root.style.setProperty("--text", base.text);
-  root.style.setProperty("--text-strong", base.isLight ? "#0f172a" : "#ffffff");
+  root.style.setProperty("--text-strong", base.isLight ? "#0f172a" : "#f3f4f6");
   root.style.setProperty("--muted", base.muted);
   root.style.setProperty("--code-bg", base.codeBg);
-  root.style.setProperty("--code-text", "#dbeafe");
+  root.style.setProperty("--code-text", "#c9d5e6");
   root.style.setProperty("--ui-font-size", `${density}px`);
 
   if (persist) {

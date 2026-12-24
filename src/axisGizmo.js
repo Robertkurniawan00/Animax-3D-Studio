@@ -5,15 +5,19 @@ export function createAxisGizmo(axisCanvas, camera, onSelectPreset) {
   const camQuat = new THREE.Quaternion();
   const vec = new THREE.Vector3();
   let hotspots = [];
+  let hovering = false;
 
   const axes = [
-    { label: "X", cam: "right", dir: [1, 0, 0], color: "#ef4444", pos: true },
-    { label: "-X", cam: "left", dir: [-1, 0, 0], color: "#991b1b", pos: false },
-    { label: "Y", cam: "top", dir: [0, 1, 0], color: "#22c55e", pos: true },
-    { label: "-Y", cam: "hero", dir: [0, -1, 0], color: "#166534", pos: false },
-    { label: "Z", cam: "front", dir: [0, 0, 1], color: "#3b82f6", pos: true },
-    { label: "-Z", cam: "back", dir: [0, 0, -1], color: "#1e40af", pos: false },
+    { label: "X", cam: "right", dir: [1, 0, 0], color: "#d46565", pos: true },
+    { label: "-X", cam: "left", dir: [-1, 0, 0], color: "#8c4646", pos: false },
+    { label: "Y", cam: "top", dir: [0, 1, 0], color: "#59ad78", pos: true },
+    { label: "-Y", cam: "hero", dir: [0, -1, 0], color: "#3d7252", pos: false },
+    { label: "Z", cam: "front", dir: [0, 0, 1], color: "#5c97d6", pos: true },
+    { label: "-Z", cam: "back", dir: [0, 0, -1], color: "#3e6591", pos: false },
   ];
+
+  axisCanvas.addEventListener("pointerenter", () => { hovering = true; });
+  axisCanvas.addEventListener("pointerleave", () => { hovering = false; });
 
   axisCanvas.addEventListener("click", (e) => {
     const rect = axisCanvas.getBoundingClientRect();
@@ -33,16 +37,16 @@ export function createAxisGizmo(axisCanvas, camera, onSelectPreset) {
     const h = axisCanvas.height;
     const cx = w / 2;
     const cy = h / 2;
-    const radius = 32;
+    const radius = 31;
 
     ctx.clearRect(0, 0, w, h);
-    ctx.fillStyle = "rgba(22, 22, 26, 0.65)";
-    ctx.beginPath();
-    ctx.arc(cx, cy, 42, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.08)";
-    ctx.lineWidth = 1;
-    ctx.stroke();
+
+    if (hovering) {
+      ctx.fillStyle = "rgba(255, 255, 255, 0.06)";
+      ctx.beginPath();
+      ctx.arc(cx, cy, 40, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     camQuat.copy(camera.quaternion).invert();
 
@@ -56,24 +60,30 @@ export function createAxisGizmo(axisCanvas, camera, onSelectPreset) {
     for (const item of hotspots) {
       if (item.pos) {
         ctx.strokeStyle = item.color;
-        ctx.lineWidth = 2;
+        ctx.lineWidth = 1.8;
         ctx.beginPath();
         ctx.moveTo(cx, cy);
         ctx.lineTo(item.sx, item.sy);
         ctx.stroke();
-      }
-      const r = item.pos ? 9 : 6.5;
-      ctx.fillStyle = item.color;
-      ctx.beginPath();
-      ctx.arc(item.sx, item.sy, r, 0, Math.PI * 2);
-      ctx.fill();
 
-      if (item.pos) {
-        ctx.fillStyle = "#ffffff";
-        ctx.font = "bold 9px Consolas, sans-serif";
+        ctx.fillStyle = item.color;
+        ctx.beginPath();
+        ctx.arc(item.sx, item.sy, 8.2, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = "#141517";
+        ctx.font = "700 8.5px 'JetBrains Mono', Consolas, sans-serif";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillText(item.label, item.sx, item.sy + 0.5);
+      } else {
+        ctx.strokeStyle = item.color;
+        ctx.lineWidth = 1.4;
+        ctx.fillStyle = "rgba(20, 21, 23, 0.45)";
+        ctx.beginPath();
+        ctx.arc(item.sx, item.sy, 5.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
       }
     }
   };

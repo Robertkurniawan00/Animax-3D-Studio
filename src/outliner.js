@@ -15,15 +15,18 @@ export function renderSceneOutliner({
   sceneObjects,
   selectedObject,
   heroCharacterObject,
+  searchQuery = "",
   onSelect,
   onToggleVisibility,
   onDelete,
   onRename,
 }) {
-  outlinerCount.textContent = String(sceneObjects.length);
+  const q = searchQuery.trim().toLowerCase();
+  const visibleObjects = q ? sceneObjects.filter((obj) => (obj.name || "").toLowerCase().includes(q)) : sceneObjects;
+  outlinerCount.textContent = q ? `${visibleObjects.length}/${sceneObjects.length}` : String(sceneObjects.length);
   outlinerList.innerHTML = "";
 
-  sceneObjects.forEach((obj) => {
+  visibleObjects.forEach((obj) => {
     const row = document.createElement("div");
     row.className = `outliner-item${selectedObject === obj ? " selected" : ""}`;
 
@@ -44,12 +47,12 @@ export function renderSceneOutliner({
       input.className = "outliner-rename-input";
       const finish = () => {
         if (input.value.trim()) onRename(obj, input.value.trim());
-        else renderSceneOutliner({ outlinerList, outlinerCount, sceneObjects, selectedObject, heroCharacterObject, onSelect, onToggleVisibility, onDelete, onRename });
+        else renderSceneOutliner({ outlinerList, outlinerCount, sceneObjects, selectedObject, heroCharacterObject, searchQuery, onSelect, onToggleVisibility, onDelete, onRename });
       };
       input.addEventListener("blur", finish);
       input.addEventListener("keydown", (ev) => {
         if (ev.key === "Enter") finish();
-        if (ev.key === "Escape") renderSceneOutliner({ outlinerList, outlinerCount, sceneObjects, selectedObject, heroCharacterObject, onSelect, onToggleVisibility, onDelete, onRename });
+        if (ev.key === "Escape") renderSceneOutliner({ outlinerList, outlinerCount, sceneObjects, selectedObject, heroCharacterObject, searchQuery, onSelect, onToggleVisibility, onDelete, onRename });
       });
       nameSpan.replaceWith(input);
       input.focus();
