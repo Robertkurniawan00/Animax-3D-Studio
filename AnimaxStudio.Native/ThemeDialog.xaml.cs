@@ -87,10 +87,11 @@ public partial class ThemeDialog : Window
     private void HexChanged(object sender, TextChangedEventArgs e)
     {
         if (_suppress) return;
-        if (TxtAccent.Text.Trim().Length == 7) _cfg.Accent = TxtAccent.Text.Trim();
-        if (TxtPanel.Text.Trim().Length == 7) _cfg.Panel = TxtPanel.Text.Trim();
-        if (TxtBg.Text.Trim().Length == 7) _cfg.Bg = TxtBg.Text.Trim();
-        ApplyNow();
+        bool changed = false;
+        if (TxtAccent.Text.Trim().Length == 7) { _cfg.Accent = TxtAccent.Text.Trim(); changed = true; }
+        if (TxtPanel.Text.Trim().Length == 7) { _cfg.Panel = TxtPanel.Text.Trim(); changed = true; }
+        if (TxtBg.Text.Trim().Length == 7) { _cfg.Bg = TxtBg.Text.Trim(); changed = true; }
+        if (changed) ApplyNow();
     }
 
     private void FontChanged(object sender, SelectionChangedEventArgs e)
@@ -111,7 +112,7 @@ public partial class ThemeDialog : Window
         _cfg.Accent = def.Accent;
         _cfg.Panel = def.Panel;
         _cfg.Bg = def.Bg;
-        _cfg.FontSize = 12.0;
+        _cfg.FontSize = 11.5;
         SyncFields();
         ApplyNow();
     }

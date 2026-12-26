@@ -27,9 +27,9 @@
                BorderBrush="{DynamicResource BorderBrushTheme}" Margin="0,0,0,8" />
 
       <TextBlock Text="API Key or Worker URL (Optional if configured in .env)" FontSize="11" Foreground="{DynamicResource MutedBrush}" Margin="0,0,0,3" />
-      <TextBox x:Name="TxtKeyOrWorker" Padding="5,4"
-               Background="{DynamicResource BgBrush}" Foreground="{DynamicResource TextStrongBrush}"
-               BorderBrush="{DynamicResource BorderBrushTheme}" Margin="0,0,0,10" />
+      <PasswordBox x:Name="TxtKeyOrWorker" Padding="5,4"
+                   Background="{DynamicResource BgBrush}" Foreground="{DynamicResource TextStrongBrush}"
+                   BorderBrush="{DynamicResource BorderBrushTheme}" Margin="0,0,0,10" />
 
       <Grid Margin="0,0,0,10">
         <Grid.ColumnDefinitions>

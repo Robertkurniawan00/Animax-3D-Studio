@@ -2,13 +2,17 @@ import * as THREE from "three";
 import { SimplifyModifier } from "three/addons/modifiers/SimplifyModifier.js";
 
 export const MAX_EDIT_VERTICES = 5000;
-export const MAX_MOD_VERTICES = 15000;
+const MAX_MOD_VERTICES = 15000;
 
 const simplifyModifier = new SimplifyModifier();
 
 export function initBaseGeometryData(mesh) {
   const pos = mesh.geometry?.attributes?.position;
-  if (!pos || pos.count > MAX_MOD_VERTICES) return;
+  if (!pos || pos.count > MAX_MOD_VERTICES) {
+    delete mesh.userData.basePositions;
+    delete mesh.userData.modifiers;
+    return;
+  }
   mesh.userData.basePositions = new Float32Array(pos.array);
   mesh.userData.modifiers = { twist: 0, taper: 0, noise: 0, spherify: 0 };
 }
@@ -32,7 +36,10 @@ export function buildVertexHandleOverlay(mesh) {
     const x = posAttr.getX(i);
     const y = posAttr.getY(i);
     const z = posAttr.getZ(i);
-    const key = `${x.toFixed(3)}_${y.toFixed(3)}_${z.toFixed(3)}`;
+    const nx = Math.abs(x) < 0.0005 ? 0 : x;
+    const ny = Math.abs(y) < 0.0005 ? 0 : y;
+    const nz = Math.abs(z) < 0.0005 ? 0 : z;
+    const key = `${nx.toFixed(3)}_${ny.toFixed(3)}_${nz.toFixed(3)}`;
     if (!clusters.has(key)) clusters.set(key, { x, y, z, indices: [] });
     clusters.get(key).indices.push(i);
   }
@@ -161,6 +168,7 @@ export function subdivideMeshGeometry(mesh) {
   nextGeom.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
   nextGeom.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
   nextGeom.setIndex(outIndices);
+  if (mesh.userData.originalGeometry === src) delete mesh.userData.originalGeometry;
   src.dispose();
   mesh.geometry = nextGeom;
   syncMeshAuxAfterTopologyChange(mesh);
@@ -296,10 +304,11 @@ export function normalizeObjectHeight(obj, targetMeters = 1.7) {
 }
 
 export function applyProceduralModifiers(mesh) {
-  if (!mesh?.isMesh || !mesh.userData.basePositions) return;
+  if (!mesh?.isMesh || !mesh.userData.basePositions || !mesh.userData.modifiers) return;
 
   const base = mesh.userData.basePositions;
   const posAttr = mesh.geometry.attributes.position;
+  if (!posAttr || base.length !== posAttr.count * 3) return;
   const { twist, taper, noise, spherify } = mesh.userData.modifiers;
   const twistRad = THREE.MathUtils.degToRad(twist);
 
@@ -338,9 +347,11 @@ export function applyProceduralModifiers(mesh) {
   posAttr.needsUpdate = true;
   mesh.geometry.computeVertexNormals();
   mesh.geometry.computeBoundingBox();
+  mesh.geometry.computeBoundingSphere();
 }
 
 export async function decimateObjectLod(targetObj, ratio) {
+  const safeRatio = Math.max(0.02, Math.min(0.99, Number(ratio) || 0.5));
   const meshes = [];
   targetObj.traverse((c) => {
     if (c.isMesh && !c.userData.isWireOverlay && !c.userData.isLightProxy && !c.userData.isVertexHandle) {
@@ -349,21 +360,25 @@ export async function decimateObjectLod(targetObj, ratio) {
   });
   if (!meshes.length) return 0;
 
+  let processed = 0;
   for (const m of meshes) {
     if (!m.userData.originalGeometry) m.userData.originalGeometry = m.geometry;
     const srcGeom = m.userData.originalGeometry;
     const vertCount = srcGeom.getAttribute("position")?.count || 0;
     if (vertCount < 200) continue;
 
-    const removeCount = Math.max(1, Math.floor(vertCount * (1 - ratio)));
+    const removeCount = Math.max(1, Math.floor(vertCount * (1 - safeRatio)));
     const simplified = await simplifyModifier.modify(srcGeom, removeCount);
     if (!simplified.getAttribute("normal")) simplified.computeVertexNormals();
 
     if (m.geometry !== m.userData.originalGeometry) m.geometry.dispose();
     m.geometry = simplified;
     if (m.userData.overlayMesh) m.userData.overlayMesh.geometry = simplified;
+    initBaseGeometryData(m);
+    processed += 1;
   }
-  return meshes.length;
+  targetObj.userData.cachedTopo = null;
+  return processed;
 }
 
 export function restoreObjectLod(targetObj) {
@@ -373,9 +388,11 @@ export function restoreObjectLod(targetObj) {
       c.geometry.dispose();
       c.geometry = c.userData.originalGeometry;
       if (c.userData.overlayMesh) c.userData.overlayMesh.geometry = c.userData.originalGeometry;
+      initBaseGeometryData(c);
       restored += 1;
     }
   });
+  if (restored > 0) targetObj.userData.cachedTopo = null;
   return restored;
 }
 
@@ -400,23 +417,27 @@ export function computeObjectTopologyMetrics(root) {
   const cross = new THREE.Vector3();
 
   root.updateMatrixWorld(true);
+  let meshIdx = 0;
+  const meshList = [];
   root.traverse((c) => {
     if (!c.isMesh || c.userData.isWireOverlay || c.userData.isLightProxy || c.userData.isVertexHandle) return;
     const pos = c.geometry?.getAttribute("position");
     if (!pos) return;
-
     const index = c.geometry.getIndex();
     const triCount = index ? Math.floor(index.count / 3) : Math.floor(pos.count / 3);
     totalTris += triCount;
+    meshList.push({ mesh: c, pos, index, triCount });
+  });
+  const checkEdges = totalTris <= 350000;
+  if (!checkEdges) topologySkipped = true;
 
-    const checkEdges = totalTris <= 350000;
-    if (!checkEdges) topologySkipped = true;
-
+  for (const { mesh: c, pos, index, triCount } of meshList) {
+    const mid = meshIdx++;
     const vertKey = (idx) => {
       const qx = Math.round(pos.getX(idx) * 2000);
       const qy = Math.round(pos.getY(idx) * 2000);
       const qz = Math.round(pos.getZ(idx) * 2000);
-      return `${qx},${qy},${qz}`;
+      return `${mid}:${qx},${qy},${qz}`;
     };
 
     for (let t = 0; t < triCount; t++) {
@@ -449,7 +470,7 @@ export function computeObjectTopologyMetrics(root) {
         if (k2 !== k0) addEdge(k2, k0);
       }
     }
-  });
+  }
 
   let openEdges = 0;
   let nonManifoldEdges = 0;
@@ -485,6 +506,7 @@ export function applyAutoBoxUvProjection(root, tileScale = 1.0) {
 
     if (geom.getIndex()) {
       const nonIdx = geom.toNonIndexed();
+      if (mesh.userData.originalGeometry === geom) delete mesh.userData.originalGeometry;
       geom.dispose();
       geom = nonIdx;
       mesh.geometry = geom;
@@ -558,9 +580,12 @@ export function paintVertexColorAtPoint(mesh, worldPoint, colorHex = "#ff7a29", 
   if (!colAttr || !posAttr) return 0;
 
   mesh.updateMatrixWorld(true);
+  if (Math.abs(mesh.matrixWorld.determinant()) < 1e-10) return 0;
   const invMat = mesh.matrixWorld.clone().invert();
   const localHit = worldPoint.clone().applyMatrix4(invMat);
-  const avgScale = (Math.abs(mesh.scale.x) + Math.abs(mesh.scale.y) + Math.abs(mesh.scale.z)) / 3 || 1;
+  const wScale = new THREE.Vector3();
+  mesh.getWorldScale(wScale);
+  const avgScale = (Math.abs(wScale.x) + Math.abs(wScale.y) + Math.abs(wScale.z)) / 3 || 1;
   const localRadius = Math.max(0.01, radius / avgScale);
 
   const target = new THREE.Color(colorHex);

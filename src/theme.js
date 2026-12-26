@@ -83,8 +83,8 @@ export const THEME_PRESETS = {
 };
 
 function adjustHexBrightness(hex, delta) {
-  const clean = hex.replace("#", "");
-  if (clean.length !== 6) return hex;
+  const clean = String(hex || "").replace("#", "");
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return hex;
   const num = parseInt(clean, 16);
   const clamp = (v) => Math.max(0, Math.min(255, v));
   const r = clamp(((num >> 16) & 255) + delta);
@@ -94,8 +94,8 @@ function adjustHexBrightness(hex, delta) {
 }
 
 function hexToRgba(hex, alpha) {
-  const clean = hex.replace("#", "");
-  if (clean.length !== 6) return `rgba(232, 125, 13, ${alpha})`;
+  const clean = String(hex || "").replace("#", "");
+  if (!/^[0-9a-fA-F]{6}$/.test(clean)) return `rgba(217, 119, 28, ${alpha})`;
   const num = parseInt(clean, 16);
   return `rgba(${(num >> 16) & 255}, ${(num >> 8) & 255}, ${num & 255}, ${alpha})`;
 }
@@ -130,7 +130,8 @@ export function applyUiTheme(config, persist = true) {
   const accent = config.accent || base.accent;
   const panel = config.panel || base.panel;
   const bg = config.bg || base.bg;
-  const density = config.density || "12";
+  const densityNum = Number(config.density);
+  const density = Number.isFinite(densityNum) ? String(Math.max(10, Math.min(16, densityNum))) : "12";
 
   const root = document.documentElement;
   const panelShift = base.isLight ? -12 : 12;
@@ -140,7 +141,7 @@ export function applyUiTheme(config, persist = true) {
   root.style.setProperty("--panel", panel);
   root.style.setProperty("--panel-alt", config.panel && config.panel !== base.panel ? adjustHexBrightness(panel, base.isLight ? -8 : -5) : base.panelAlt);
   root.style.setProperty("--surface", config.panel && config.panel !== base.panel ? adjustHexBrightness(panel, panelShift) : base.surface);
-  root.style.setProperty("--border", base.isLight ? "rgba(15, 23, 42, 0.11)" : "rgba(255, 255, 255, 0.08)");
+  root.style.setProperty("--border", base.border || (base.isLight ? "rgba(15, 23, 42, 0.11)" : "rgba(255, 255, 255, 0.08)"));
   root.style.setProperty("--border-strong", base.borderStrong || (base.isLight ? "rgba(15, 23, 42, 0.2)" : "rgba(255, 255, 255, 0.14)"));
   root.style.setProperty("--accent", accent);
   root.style.setProperty("--accent-hover", hoverAccent);

@@ -84,66 +84,73 @@ public static class CodeBridgeService
     public static string GenerateCode(string engineKey, SceneNode? node, string activeFile)
     {
         string objName = node?.Name ?? PathSafe("Animax_Asset");
+        string safeObj = EscapeLiteral(objName);
+        string safeFile = EscapeLiteral(activeFile);
         Vec3 pos = node?.Position ?? Vec3.Zero;
         Vec3 rot = node?.RotationDeg ?? Vec3.Zero;
         Vec3 scl = node?.Scale ?? Vec3.One;
-        string pStr = string.Format(CultureInfo.InvariantCulture, "{0:F2}f, {1:F2}f, {2:F2}f", pos.X, pos.Y, pos.Z);
-        string rStr = string.Format(CultureInfo.InvariantCulture, "{0:F1}f, {1:F1}f, {2:F1}f", rot.X, rot.Y, rot.Z);
-        string sStr = string.Format(CultureInfo.InvariantCulture, "{0:F2}f, {1:F2}f, {2:F2}f", scl.X, scl.Y, scl.Z);
+        var inv = CultureInfo.InvariantCulture;
+        string pStr = string.Format(inv, "{0:F2}f, {1:F2}f, {2:F2}f", pos.X, pos.Y, pos.Z);
+        string rStr = string.Format(inv, "{0:F1}f, {1:F1}f, {2:F1}f", rot.X, rot.Y, rot.Z);
+        string sStr = string.Format(inv, "{0:F2}f, {1:F2}f, {2:F2}f", scl.X, scl.Y, scl.Z);
 
         return engineKey switch
         {
-            "unity" => $@"// Unity C#: Instantiate {objName}
+            "unity" => $@"// Unity C#: Instantiate {safeObj}
 using UnityEngine;
 
 public class Spawn{PathSafe(objName)} : MonoBehaviour {{
-    public GameObject assetPrefab; // Import {activeFile}
+    public GameObject assetPrefab; // Import {safeFile}
     void Start() {{
         var go = Instantiate(assetPrefab, new Vector3({pStr}), Quaternion.Euler({rStr}));
         go.transform.localScale = new Vector3({sStr});
     }}
 }}",
-            "godot" => $@"# Godot 4 GDScript: Load {objName}
+            "godot" => $@"# Godot 4 GDScript: Load {safeObj}
 extends Node3D
 
 func _ready() -> void:
-    var scene = preload(""res://assets/{activeFile}"")
+    var scene = preload(""res://assets/{safeFile}"")
     var inst = scene.instantiate()
-    inst.position = Vector3({pos.X.ToString("F2", CultureInfo.InvariantCulture)}, {pos.Y.ToString("F2", CultureInfo.InvariantCulture)}, {pos.Z.ToString("F2", CultureInfo.InvariantCulture)})
-    inst.rotation_degrees = Vector3({rot.X.ToString("F1", CultureInfo.InvariantCulture)}, {rot.Y.ToString("F1", CultureInfo.InvariantCulture)}, {rot.Z.ToString("F1", CultureInfo.InvariantCulture)})
-    inst.scale = Vector3({scl.X.ToString("F2", CultureInfo.InvariantCulture)}, {scl.Y.ToString("F2", CultureInfo.InvariantCulture)}, {scl.Z.ToString("F2", CultureInfo.InvariantCulture)})
+    inst.position = Vector3({pos.X.ToString("F2", inv)}, {pos.Y.ToString("F2", inv)}, {pos.Z.ToString("F2", inv)})
+    inst.rotation_degrees = Vector3({rot.X.ToString("F1", inv)}, {rot.Y.ToString("F1", inv)}, {rot.Z.ToString("F1", inv)})
+    inst.scale = Vector3({scl.X.ToString("F2", inv)}, {scl.Y.ToString("F2", inv)}, {scl.Z.ToString("F2", inv)})
     add_child(inst)",
-            "unreal" => $@"// Unreal Engine 5 C++: Spawn {objName} (cm scale)
-FVector Location({(pos.X * 100f):F1}f, {(pos.Z * 100f):F1}f, {(pos.Y * 100f):F1}f);
-FRotator Rotation({rot.X:F1}f, {rot.Y:F1}f, {rot.Z:F1}f);
-FVector Scale({scl.X:F2}f, {scl.Z:F2}f, {scl.Y:F2}f);
+            "unreal" => $@"// Unreal Engine 5 C++: Spawn {safeObj} (cm scale)
+FVector Location({(pos.X * 100f).ToString("F1", inv)}f, {(pos.Z * 100f).ToString("F1", inv)}f, {(pos.Y * 100f).ToString("F1", inv)}f);
+FRotator Rotation({rot.X.ToString("F1", inv)}f, {rot.Y.ToString("F1", inv)}f, {rot.Z.ToString("F1", inv)}f);
+FVector Scale({scl.X.ToString("F2", inv)}f, {scl.Z.ToString("F2", inv)}f, {scl.Y.ToString("F2", inv)}f);
 AActor* Spawned = GetWorld()->SpawnActor<AActor>(AssetClass, FTransform(Rotation, Location, Scale));",
-            "blender" => $@"# Blender Python (bpy): Import {activeFile}
+            "blender" => $@"# Blender Python (bpy): Import {safeFile}
 import bpy, math
 
-bpy.ops.import_scene.gltf(filepath=r""{activeFile}"")
+bpy.ops.import_scene.gltf(filepath=r""{safeFile}"")
 obj = bpy.context.active_object
-obj.name = ""{objName}""
-obj.location = ({pos.X:F2}, {pos.Z:F2}, {pos.Y:F2})
-obj.rotation_euler = (math.radians({rot.X:F1}), math.radians({rot.Z:F1}), math.radians({rot.Y:F1}))
-obj.scale = ({scl.X:F2}, {scl.Z:F2}, {scl.Y:F2})",
-            "babylon" => $@"// Babylon.js: ImportMesh {activeFile}
-BABYLON.SceneLoader.ImportMesh("""", ""./"", ""{activeFile}"", scene, (meshes) => {{
-    const root = meshes[0];
-    root.position = new BABYLON.Vector3({pos.X:F2}, {pos.Y:F2}, {pos.Z:F2});
-    root.scaling = new BABYLON.Vector3({scl.X:F2}, {scl.Y:F2}, {scl.Z:F2});
+obj.name = ""{safeObj}""
+obj.location = ({pos.X.ToString("F2", inv)}, {pos.Z.ToString("F2", inv)}, {pos.Y.ToString("F2", inv)})
+obj.rotation_euler = (math.radians({rot.X.ToString("F1", inv)}), math.radians({rot.Z.ToString("F1", inv)}), math.radians({rot.Y.ToString("F1", inv)}))
+obj.scale = ({scl.X.ToString("F2", inv)}, {scl.Z.ToString("F2", inv)}, {scl.Y.ToString("F2", inv)})",
+            "babylon" => $@"// Babylon.js: ImportMesh {safeFile}
+BABYLON.SceneLoader.ImportMeshAsync("""", ""./"", ""{safeFile}"", scene).then((res) => {{
+    if (res.meshes.length === 0) return;
+    const root = res.meshes[0];
+    root.position = new BABYLON.Vector3({pos.X.ToString("F2", inv)}, {pos.Y.ToString("F2", inv)}, {pos.Z.ToString("F2", inv)});
+    root.scaling = new BABYLON.Vector3({scl.X.ToString("F2", inv)}, {scl.Y.ToString("F2", inv)}, {scl.Z.ToString("F2", inv)});
 }});",
-            _ => $@"// Three.js ES Module: Load {activeFile}
+            _ => $@"// Three.js ES Module: Load {safeFile}
 import {{ GLTFLoader }} from 'three/addons/loaders/GLTFLoader.js';
 
-new GLTFLoader().load('./{activeFile}', (gltf) => {{
+new GLTFLoader().load('./{safeFile}', (gltf) => {{
     const model = gltf.scene;
-    model.position.set({pos.X:F2}, {pos.Y:F2}, {pos.Z:F2});
-    model.scale.set({scl.X:F2}, {scl.Y:F2}, {scl.Z:F2});
+    model.position.set({pos.X.ToString("F2", inv)}, {pos.Y.ToString("F2", inv)}, {pos.Z.ToString("F2", inv)});
+    model.scale.set({scl.X.ToString("F2", inv)}, {scl.Y.ToString("F2", inv)}, {scl.Z.ToString("F2", inv)});
     scene.add(model);
 }});"
         };
     }
+
+    private static string EscapeLiteral(string s)
+        => s.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("'", "\\'").Replace("\r", "").Replace("\n", "");
 
     private static string PathSafe(string s)
     {

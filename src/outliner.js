@@ -45,14 +45,18 @@ export function renderSceneOutliner({
       input.type = "text";
       input.value = obj.name;
       input.className = "outliner-rename-input";
-      const finish = () => {
-        if (input.value.trim()) onRename(obj, input.value.trim());
-        else renderSceneOutliner({ outlinerList, outlinerCount, sceneObjects, selectedObject, heroCharacterObject, searchQuery, onSelect, onToggleVisibility, onDelete, onRename });
+      let done = false;
+      const rerender = () => renderSceneOutliner({ outlinerList, outlinerCount, sceneObjects, selectedObject, heroCharacterObject, searchQuery, onSelect, onToggleVisibility, onDelete, onRename });
+      const finish = (commit) => {
+        if (done) return;
+        done = true;
+        if (commit && input.value.trim()) onRename(obj, input.value.trim());
+        else rerender();
       };
-      input.addEventListener("blur", finish);
+      input.addEventListener("blur", () => finish(true));
       input.addEventListener("keydown", (ev) => {
-        if (ev.key === "Enter") finish();
-        if (ev.key === "Escape") renderSceneOutliner({ outlinerList, outlinerCount, sceneObjects, selectedObject, heroCharacterObject, searchQuery, onSelect, onToggleVisibility, onDelete, onRename });
+        if (ev.key === "Enter") { ev.preventDefault(); finish(true); }
+        if (ev.key === "Escape") { ev.preventDefault(); finish(false); }
       });
       nameSpan.replaceWith(input);
       input.focus();
@@ -65,6 +69,8 @@ export function renderSceneOutliner({
     const eyeBtn = document.createElement("button");
     eyeBtn.type = "button";
     eyeBtn.className = `icon-btn${obj.visible ? "" : " off"}`;
+    eyeBtn.title = obj.visible ? "Hide object" : "Show object";
+    eyeBtn.setAttribute("aria-label", eyeBtn.title);
     eyeBtn.innerHTML = obj.visible ? EYE_OPEN_SVG : EYE_OFF_SVG;
     eyeBtn.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -76,6 +82,8 @@ export function renderSceneOutliner({
       const delBtn = document.createElement("button");
       delBtn.type = "button";
       delBtn.className = "icon-btn";
+      delBtn.title = "Delete object";
+      delBtn.setAttribute("aria-label", delBtn.title);
       delBtn.innerHTML = DEL_SVG;
       delBtn.addEventListener("click", (e) => {
         e.stopPropagation();

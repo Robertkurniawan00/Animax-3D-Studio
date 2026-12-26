@@ -40,6 +40,10 @@ function buildCleanExportGroup(sceneObjects, selectedObject = null, scope = "sel
 export function exportAsGLTF(sceneObjects, selectedObject, scope, binary, onDone, onError) {
   const exporter = new GLTFExporter();
   const group = buildCleanExportGroup(sceneObjects, selectedObject, scope);
+  if (!group.children.length) {
+    onError?.(new Error("No visible mesh objects to export."));
+    return;
+  }
   exporter.parse(
     group,
     (result) => {
@@ -51,7 +55,7 @@ export function exportAsGLTF(sceneObjects, selectedObject, scope, binary, onDone
       } else {
         downloadBlob(new Blob([JSON.stringify(result, null, 2)], { type: "model/gltf+json" }), `animax_asset_${Date.now()}.gltf`);
       }
-      onDone();
+      onDone?.();
     },
     onError,
     { binary }
@@ -60,52 +64,69 @@ export function exportAsGLTF(sceneObjects, selectedObject, scope, binary, onDone
 
 export function exportAsSTL(sceneObjects, selectedObject, scope) {
   const group = buildCleanExportGroup(sceneObjects, selectedObject, scope);
+  if (!group.children.length) throw new Error("No visible mesh objects to export.");
   const result = new STLExporter().parse(group, { binary: true });
-  const payload = result instanceof DataView ? result.buffer : result;
+  const payload = result instanceof DataView
+    ? result.buffer.slice(result.byteOffset, result.byteOffset + result.byteLength)
+    : result;
   downloadBlob(new Blob([payload], { type: "application/octet-stream" }), `animax_asset_${Date.now()}.stl`);
 }
 
 export function exportAsOBJ(sceneObjects, selectedObject, scope) {
   const group = buildCleanExportGroup(sceneObjects, selectedObject, scope);
+  if (!group.children.length) throw new Error("No visible mesh objects to export.");
   const objText = new OBJExporter().parse(group);
   downloadBlob(new Blob([objText], { type: "text/plain;charset=utf-8" }), `animax_asset_${Date.now()}.obj`);
 }
 
-export function exportAsPLY(sceneObjects, selectedObject, scope, onDone) {
+export function exportAsPLY(sceneObjects, selectedObject, scope, onDone, onError) {
   const group = buildCleanExportGroup(sceneObjects, selectedObject, scope);
-  new PLYExporter().parse(
-    group,
-    (result) => {
-      const blob = result instanceof ArrayBuffer
-        ? new Blob([result], { type: "application/octet-stream" })
-        : new Blob([result], { type: "text/plain;charset=utf-8" });
-      downloadBlob(blob, `animax_asset_${Date.now()}.ply`);
-      onDone();
-    },
-    { binary: true, littleEndian: true }
-  );
+  if (!group.children.length) {
+    onError?.(new Error("No visible mesh objects to export."));
+    return;
+  }
+  try {
+    new PLYExporter().parse(
+      group,
+      (result) => {
+        const blob = result instanceof ArrayBuffer
+          ? new Blob([result], { type: "application/octet-stream" })
+          : new Blob([result], { type: "text/plain;charset=utf-8" });
+        downloadBlob(blob, `animax_asset_${Date.now()}.ply`);
+        onDone?.();
+      },
+      { binary: true, littleEndian: true }
+    );
+  } catch (err) {
+    onError?.(err);
+  }
 }
 
 export async function exportAsUSDZ(sceneObjects, selectedObject, scope) {
   const group = buildCleanExportGroup(sceneObjects, selectedObject, scope);
+  if (!group.children.length) throw new Error("No visible mesh objects to export.");
   const buffer = await new USDZExporter().parseAsync(group);
   downloadBlob(new Blob([buffer], { type: "model/vnd.usdz+zip" }), `animax_asset_${Date.now()}.usdz`);
 }
 
 function renderOffscreenFrame(ctx, targetW, targetH) {
   const { renderer, scene, camera, canvas, exactBoundsBox, transformHelper, sceneObjects } = ctx;
-  const prevWidth = canvas.clientWidth;
-  const prevHeight = canvas.clientHeight;
+  const prevWidth = Math.max(1, canvas.clientWidth);
+  const prevHeight = Math.max(1, canvas.clientHeight);
   const prevPixelRatio = renderer.getPixelRatio();
   const prevBoundsVis = exactBoundsBox.visible;
   const prevGizmoVis = transformHelper.visible;
+  const prevScissorTest = renderer.getScissorTest();
 
   const hiddenProxies = [];
   sceneObjects.forEach((o) => {
-    if (o.isPointLight && o.children[0]?.visible) {
-      o.children[0].visible = false;
-      hiddenProxies.push(o.children[0]);
-    }
+    if (!o.isPointLight) return;
+    o.traverse((c) => {
+      if (c.userData.isLightProxy && c.visible) {
+        c.visible = false;
+        hiddenProxies.push(c);
+      }
+    });
   });
 
   exactBoundsBox.visible = false;
@@ -124,6 +145,7 @@ function renderOffscreenFrame(ctx, targetW, targetH) {
       exactBoundsBox.visible = prevBoundsVis;
       transformHelper.visible = prevGizmoVis;
       hiddenProxies.forEach((p) => { p.visible = true; });
+      renderer.setScissorTest(prevScissorTest);
       renderer.setPixelRatio(prevPixelRatio);
       renderer.setSize(prevWidth, prevHeight, false);
       camera.aspect = prevWidth / prevHeight;
@@ -153,6 +175,7 @@ export async function renderFourInOneModelSheet(ctx, applyCamPreset, setShading,
   outCanvas.width = sheetW;
   outCanvas.height = sheetH;
   const outCtx = outCanvas.getContext("2d");
+  if (!outCtx) throw new Error("Failed to create 2D context for model sheet.");
   outCtx.fillStyle = "#18191d";
   outCtx.fillRect(0, 0, sheetW, sheetH);
 
@@ -163,32 +186,37 @@ export async function renderFourInOneModelSheet(ctx, applyCamPreset, setShading,
     { label: "WIREFRAME TOPOLOGY", cam: "hero", shade: "wireframe", x: cellW, y: cellH },
   ];
 
-  for (const panel of panels) {
-    setShading(panel.shade);
-    applyCamPreset(panel.cam, true);
-    const session = renderOffscreenFrame(ctx, cellW, cellH);
-    outCtx.drawImage(ctx.canvas, panel.x, panel.y, cellW, cellH);
-    session.restore();
+  try {
+    for (const panel of panels) {
+      setShading(panel.shade);
+      applyCamPreset(panel.cam, true);
+      const session = renderOffscreenFrame(ctx, cellW, cellH);
+      try {
+        outCtx.drawImage(ctx.canvas, panel.x, panel.y, cellW, cellH);
+      } finally {
+        session.restore();
+      }
 
-    outCtx.strokeStyle = "#3f3f46";
-    outCtx.lineWidth = 2;
-    outCtx.strokeRect(panel.x + 1, panel.y + 1, cellW - 2, cellH - 2);
+      outCtx.strokeStyle = "#3f3f46";
+      outCtx.lineWidth = 2;
+      outCtx.strokeRect(panel.x + 1, panel.y + 1, cellW - 2, cellH - 2);
 
-    outCtx.fillStyle = "rgba(18, 19, 23, 0.82)";
-    outCtx.fillRect(panel.x + 16, panel.y + cellH - 42, 235, 28);
-    outCtx.fillStyle = "#f3f4f6";
-    outCtx.font = "bold 14px Consolas, monospace";
-    outCtx.fillText(panel.label, panel.x + 26, panel.y + cellH - 23);
+      outCtx.fillStyle = "rgba(18, 19, 23, 0.82)";
+      outCtx.fillRect(panel.x + 16, panel.y + cellH - 42, 235, 28);
+      outCtx.fillStyle = "#f3f4f6";
+      outCtx.font = "bold 14px Consolas, monospace";
+      outCtx.fillText(panel.label, panel.x + 26, panel.y + cellH - 23);
+    }
+  } finally {
+    setShading(currentShading);
+    applyCamPreset(currentCam, true);
   }
 
-  outCtx.fillStyle = "rgba(232, 125, 13, 0.92)";
+  outCtx.fillStyle = "rgba(217, 119, 28, 0.92)";
   outCtx.fillRect(sheetW - 236, 14, 220, 28);
   outCtx.fillStyle = "#ffffff";
   outCtx.font = "bold 13px Segoe UI, sans-serif";
   outCtx.fillText("ANIMAX 3D • MODEL SHEET", sheetW - 222, 33);
-
-  setShading(currentShading);
-  applyCamPreset(currentCam, true);
 
   return new Promise((resolve) => {
     outCanvas.toBlob((blob) => {

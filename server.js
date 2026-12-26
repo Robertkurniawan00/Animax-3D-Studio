@@ -4,22 +4,38 @@ const path = require("path");
 const zlib = require("zlib");
 
 const ROOT_DIR = path.resolve(__dirname);
+const REAL_ROOT_DIR = fs.realpathSync(ROOT_DIR);
 loadLocalEnv(path.join(ROOT_DIR, ".env"));
 
 const PORT = Number(process.env.PORT || 4173);
 const HOST = process.env.HOST || "127.0.0.1";
 const MAX_JSON_BODY_BYTES = 14 * 1024 * 1024;
+const MAX_REMOTE_GLB_BYTES = 100 * 1024 * 1024;
+const FETCH_TIMEOUT_MS = 30000;
+
+function makeHttpError(statusCode, message) {
+  const err = new Error(message);
+  err.statusCode = statusCode;
+  return err;
+}
 
 function loadLocalEnv(envPath) {
   if (!fs.existsSync(envPath)) return;
   const lines = fs.readFileSync(envPath, "utf8").split(/\r?\n/);
   for (const rawLine of lines) {
-    const line = rawLine.trim();
+    let line = rawLine.trim();
     if (!line || line.startsWith("#")) continue;
+    if (line.startsWith("export ")) line = line.slice(7).trim();
     const eqIdx = line.indexOf("=");
     if (eqIdx <= 0) continue;
     const key = line.slice(0, eqIdx).trim();
-    const val = line.slice(eqIdx + 1).trim().replace(/^["']|["']$/g, "");
+    let val = line.slice(eqIdx + 1).trim();
+    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+      val = val.slice(1, -1);
+    } else {
+      const hashIdx = val.indexOf(" #");
+      if (hashIdx >= 0) val = val.slice(0, hashIdx).trim();
+    }
     if (key && !(key in process.env)) {
       process.env[key] = val;
     }
@@ -53,6 +69,8 @@ const MIME_TYPES = {
 };
 
 const COMPRESSIBLE_EXTS = new Set([".html", ".js", ".mjs", ".css", ".json", ".svg", ".obj", ".mtl", ".txt", ".md"]);
+const BLOCKED_TOP_DIRS = new Set([".git", "scripts", "tests", "AnimaxStudio.Native"]);
+const BLOCKED_ROOT_FILES = new Set(["server.js", "package.json", "package-lock.json", ".env", ".env.example", ".gitignore", ".editorconfig"]);
 
 function setSecurityHeaders(res) {
   res.setHeader("X-Content-Type-Options", "nosniff");
@@ -78,7 +96,7 @@ function readJsonBody(req) {
     req.on("data", (chunk) => {
       total += chunk.length;
       if (total > MAX_JSON_BODY_BYTES) {
-        reject(new Error("Payload exceeds 14 MB limit"));
+        reject(makeHttpError(413, "Payload exceeds 14 MB limit"));
         req.destroy();
         return;
       }
@@ -89,7 +107,7 @@ function readJsonBody(req) {
         const raw = Buffer.concat(chunks).toString("utf8").trim();
         resolve(raw ? JSON.parse(raw) : {});
       } catch {
-        reject(new Error("Invalid JSON request body"));
+        reject(makeHttpError(400, "Invalid JSON request body"));
       }
     });
     req.on("error", reject);
@@ -110,7 +128,75 @@ function resolveSafePath(requestUrl) {
   if (fullPath !== ROOT_DIR && !fullPath.startsWith(ROOT_DIR + path.sep)) {
     return null;
   }
+  const relNormalized = path.relative(ROOT_DIR, fullPath).replace(/\\/g, "/");
+  const segments = relNormalized.split("/").filter(Boolean);
+  if (segments.length === 0) return null;
+  if (segments.some((seg) => seg.startsWith("."))) return null;
+  if (BLOCKED_TOP_DIRS.has(segments[0])) return null;
+  if (segments.length === 1 && BLOCKED_ROOT_FILES.has(segments[0])) return null;
   return fullPath;
+}
+
+function validateHttpUrl(rawUrl, allowLocalhost = false) {
+  let parsed;
+  try {
+    parsed = new URL(String(rawUrl || "").trim());
+  } catch {
+    throw makeHttpError(400, "Invalid URL");
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw makeHttpError(400, "Only http and https URLs are allowed");
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (host === "169.254.169.254" || host === "metadata.google.internal") {
+    throw makeHttpError(400, "Blocked metadata host");
+  }
+  if (!allowLocalhost) {
+    if (
+      host === "localhost" ||
+      host === "0.0.0.0" ||
+      host === "::1" ||
+      host === "[::1]" ||
+      /^127\./.test(host) ||
+      /^10\./.test(host) ||
+      /^192\.168\./.test(host) ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host) ||
+      /^169\.254\./.test(host)
+    ) {
+      throw makeHttpError(400, "Remote asset URL cannot point to a private or loopback host");
+    }
+  }
+  return parsed.toString().replace(/\/+$/, "");
+}
+
+async function readJsonSafe(resp) {
+  const text = await resp.text();
+  if (!text) return {};
+  try {
+    return JSON.parse(text);
+  } catch {
+    return { message: text.slice(0, 240) };
+  }
+}
+
+async function fetchRemoteGlbBase64(url) {
+  const safeUrl = validateHttpUrl(url, false);
+  const resp = await fetch(safeUrl, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+  if (!resp.ok) {
+    throw makeHttpError(502, `Failed to download GLB (HTTP ${resp.status})`);
+  }
+  const contentLen = Number(resp.headers.get("content-length") || 0);
+  if (contentLen > MAX_REMOTE_GLB_BYTES) {
+    throw makeHttpError(502, "Remote GLB exceeds maximum allowed size (100 MB)");
+  }
+  const buf = Buffer.from(await resp.arrayBuffer());
+  if (buf.length > MAX_REMOTE_GLB_BYTES) {
+    throw makeHttpError(502, "Remote GLB exceeds maximum allowed size (100 MB)");
+  }
+  if (buf.length === 0) {
+    throw makeHttpError(502, "Remote GLB payload is empty");
+  }
+  return buf.toString("base64");
 }
 
 function collectDiskAssets() {
@@ -139,12 +225,10 @@ function collectDiskAssets() {
 
 async function generateConceptSheet(prompt, apiKey) {
   const cleanPrompt = String(prompt || "").trim();
-  if (!cleanPrompt) throw new Error("Prompt is required");
+  if (!cleanPrompt) throw makeHttpError(400, "Prompt is required");
   const key = (apiKey || process.env.GEMINI_API_KEY || "").trim();
   if (!key) {
-    const err = new Error("GEMINI_API_KEY is not configured. Provide key in UI or .env");
-    err.statusCode = 400;
-    throw err;
+    throw makeHttpError(400, "GEMINI_API_KEY is not configured. Provide key in UI or .env");
   }
 
   const curated = `Single isolated 3D game asset concept render of ${cleanPrompt}, centered full object view, clean crisp silhouette, neutral solid white studio background, even studio lighting, no text, no watermark`;
@@ -160,10 +244,11 @@ async function generateConceptSheet(prompt, apiKey) {
       input: curated,
       response_modalities: ["image"],
     }),
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
-  const data = await resp.json();
+  const data = await readJsonSafe(resp);
   if (!resp.ok) {
-    throw new Error(data?.error?.message || data?.message || `Gemini API returned HTTP ${resp.status}`);
+    throw makeHttpError(502, data?.error?.message || data?.message || `Gemini API returned HTTP ${resp.status}`);
   }
   const steps = Array.isArray(data?.steps) ? data.steps : [];
   let imgContent = null;
@@ -174,9 +259,10 @@ async function generateConceptSheet(prompt, apiKey) {
     }
   }
   if (!imgContent) {
-    throw new Error("Gemini did not return an image step");
+    throw makeHttpError(502, "Gemini did not return an image step");
   }
-  const mimeType = imgContent.mime_type || "image/png";
+  const rawMime = String(imgContent.mime_type || "image/png").toLowerCase();
+  const mimeType = /^image\/(png|jpeg|webp|gif)$/.test(rawMime) ? rawMime : "image/png";
   return { mimeType, imageDataUrl: `data:${mimeType};base64,${imgContent.data}` };
 }
 
@@ -186,42 +272,46 @@ async function startAi3dJob(body) {
   const prompt = String(body.prompt || "").trim();
   const imageDataUrl = typeof body.imageDataUrl === "string" ? body.imageDataUrl : "";
 
-  if (mode === "text" && !prompt) throw new Error("Prompt is required for Text-to-3D");
-  if (mode === "image" && !imageDataUrl) throw new Error("Reference image is required for Image-to-3D");
+  if (mode === "text" && !prompt) throw makeHttpError(400, "Prompt is required for Text-to-3D");
+  if (mode === "image" && !imageDataUrl) throw makeHttpError(400, "Reference image is required for Image-to-3D");
 
   if (provider === "worker") {
-    const rawUrl = String(body.workerUrl || process.env.AI_3D_WORKER_URL || "").trim().replace(/\/+$/, "");
+    const rawUrl = String(body.workerUrl || process.env.AI_3D_WORKER_URL || "").trim();
     if (!rawUrl) {
-      const err = new Error("AI_3D_WORKER_URL is not configured. Start scripts/ai3d_worker.py on a GPU host or pick offline 2D-to-3D / Prefab.");
-      err.statusCode = 400;
-      throw err;
+      throw makeHttpError(400, "AI_3D_WORKER_URL is not configured. Start scripts/ai3d_worker.py on a GPU host or use offline Prefabs / Lathe.");
     }
-    const resp = await fetch(`${rawUrl}/generate`, {
+    const safeWorkerUrl = validateHttpUrl(rawUrl, true);
+    const workerToken = String(body.apiKey || process.env.AI_3D_WORKER_TOKEN || "").trim();
+    const headers = { "Content-Type": "application/json" };
+    if (workerToken) headers.Authorization = `Bearer ${workerToken}`;
+    const resp = await fetch(`${safeWorkerUrl}/generate`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify({ mode, prompt, imageDataUrl }),
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
     const contentType = resp.headers.get("content-type") || "";
     if (!resp.ok) {
       const txt = await resp.text();
-      throw new Error(`Worker HTTP ${resp.status}: ${txt.slice(0, 240)}`);
+      throw makeHttpError(502, `Worker HTTP ${resp.status}: ${txt.slice(0, 240)}`);
     }
     if (contentType.includes("application/json")) {
-      const j = await resp.json();
+      const j = await readJsonSafe(resp);
       if (j.glbBase64) return { status: "SUCCEEDED", progress: 100, provider, glbBase64: j.glbBase64 };
-      if (j.taskId) return { status: "PENDING", provider, workerUrl: rawUrl, taskId: j.taskId };
-      throw new Error(j.error || "Invalid JSON response from worker");
+      if (j.taskId) return { status: "PENDING", provider, workerUrl: safeWorkerUrl, taskId: j.taskId };
+      throw makeHttpError(502, j.error || "Invalid JSON response from worker");
     }
     const buf = Buffer.from(await resp.arrayBuffer());
+    if (buf.length === 0 || buf.length > MAX_REMOTE_GLB_BYTES) {
+      throw makeHttpError(502, "Worker returned invalid GLB payload size");
+    }
     return { status: "SUCCEEDED", progress: 100, provider, glbBase64: buf.toString("base64") };
   }
 
   if (provider === "meshy") {
     const key = String(body.apiKey || process.env.MESHY_API_KEY || "").trim();
     if (!key) {
-      const err = new Error("MESHY_API_KEY is not configured. Enter your Meshy API key in the UI or .env");
-      err.statusCode = 400;
-      throw err;
+      throw makeHttpError(400, "MESHY_API_KEY is not configured. Enter your Meshy API key in the UI or .env");
     }
     const endpoint = mode === "image"
       ? "https://api.meshy.ai/openapi/v1/image-to-3d"
@@ -233,10 +323,11 @@ async function startAi3dJob(body) {
       method: "POST",
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
       body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
-    const data = await resp.json();
+    const data = await readJsonSafe(resp);
     if (!resp.ok || !data.result) {
-      throw new Error(data.message || `Meshy HTTP ${resp.status}`);
+      throw makeHttpError(502, data.message || `Meshy HTTP ${resp.status}`);
     }
     return { status: "PENDING", provider: "meshy", kind: mode, taskId: data.result };
   }
@@ -244,16 +335,14 @@ async function startAi3dJob(body) {
   if (provider === "tripo") {
     const key = String(body.apiKey || process.env.TRIPO_API_KEY || "").trim();
     if (!key) {
-      const err = new Error("TRIPO_API_KEY is not configured. Enter your Tripo3D API key in the UI or .env");
-      err.statusCode = 400;
-      throw err;
+      throw makeHttpError(400, "TRIPO_API_KEY is not configured. Enter your Tripo3D API key in the UI or .env");
     }
     let tripoFileRef = null;
     if (mode === "image") {
       if (imageDataUrl.startsWith("data:")) {
-        const match = imageDataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
-        if (!match) throw new Error("Invalid image data URL");
-        const mime = match[1];
+        const match = imageDataUrl.match(/^data:(image\/(?:png|jpeg|webp));base64,(.+)$/i);
+        if (!match) throw makeHttpError(400, "Invalid image data URL (PNG/JPEG/WebP only)");
+        const mime = match[1].toLowerCase();
         const ext = mime.includes("jpeg") ? "jpg" : (mime.split("/")[1] || "png");
         const imgBuf = Buffer.from(match[2], "base64");
         const form = new FormData();
@@ -262,15 +351,16 @@ async function startAi3dJob(body) {
           method: "POST",
           headers: { Authorization: `Bearer ${key}` },
           body: form,
+          signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
         });
-        const upData = await upResp.json();
+        const upData = await readJsonSafe(upResp);
         const token = upData?.data?.image_token;
         if (!upResp.ok || !token) {
-          throw new Error(upData?.message || `Tripo upload HTTP ${upResp.status}`);
+          throw makeHttpError(502, upData?.message || `Tripo upload HTTP ${upResp.status}`);
         }
         tripoFileRef = { type: ext, file_token: token };
       } else {
-        tripoFileRef = { type: "png", url: imageDataUrl };
+        tripoFileRef = { type: "png", url: validateHttpUrl(imageDataUrl, false) };
       }
     }
     const payload = mode === "text"
@@ -280,35 +370,56 @@ async function startAi3dJob(body) {
       method: "POST",
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
       body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
-    const data = await resp.json();
+    const data = await readJsonSafe(resp);
     const taskId = data?.data?.task_id;
     if (!resp.ok || !taskId) {
-      throw new Error(data?.message || `Tripo HTTP ${resp.status}`);
+      throw makeHttpError(502, data?.message || `Tripo HTTP ${resp.status}`);
     }
     return { status: "PENDING", provider: "tripo", kind: mode, taskId };
   }
 
-  throw new Error(`Unsupported AI provider: ${provider}`);
+  throw makeHttpError(400, `Unsupported AI provider: ${provider}`);
 }
 
 async function pollAi3dJob(body) {
   const provider = String(body.provider || "").toLowerCase();
   const taskId = String(body.taskId || "").trim();
-  if (!taskId) throw new Error("taskId is required");
+  if (!taskId) throw makeHttpError(400, "taskId is required");
+
+  if (provider === "worker") {
+    const rawUrl = String(body.workerUrl || process.env.AI_3D_WORKER_URL || "").trim();
+    if (!rawUrl) throw makeHttpError(400, "workerUrl is required to poll worker tasks");
+    const safeWorkerUrl = validateHttpUrl(rawUrl, true);
+    const workerToken = String(body.apiKey || process.env.AI_3D_WORKER_TOKEN || "").trim();
+    const headers = workerToken ? { Authorization: `Bearer ${workerToken}` } : {};
+    const resp = await fetch(`${safeWorkerUrl}/status/${encodeURIComponent(taskId)}`, {
+      headers,
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    });
+    const data = await readJsonSafe(resp);
+    if (!resp.ok) throw makeHttpError(502, data.error || data.message || `Worker status HTTP ${resp.status}`);
+    if (data.glbBase64) return { status: "SUCCEEDED", progress: 100, glbBase64: data.glbBase64 };
+    if (data.status === "FAILED") return { status: "FAILED", error: data.error || "Worker task failed" };
+    return { status: "PENDING", progress: Number(data.progress || 15) };
+  }
 
   if (provider === "meshy") {
     const key = String(body.apiKey || process.env.MESHY_API_KEY || "").trim();
+    if (!key) throw makeHttpError(400, "MESHY_API_KEY is required to poll Meshy tasks");
     const endpoint = body.kind === "image"
       ? `https://api.meshy.ai/openapi/v1/image-to-3d/${encodeURIComponent(taskId)}`
       : `https://api.meshy.ai/openapi/v2/text-to-3d/${encodeURIComponent(taskId)}`;
-    const resp = await fetch(endpoint, { headers: { Authorization: `Bearer ${key}` } });
-    const data = await resp.json();
-    if (!resp.ok) throw new Error(data.message || `Meshy status HTTP ${resp.status}`);
+    const resp = await fetch(endpoint, {
+      headers: { Authorization: `Bearer ${key}` },
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    });
+    const data = await readJsonSafe(resp);
+    if (!resp.ok) throw makeHttpError(502, data.message || `Meshy status HTTP ${resp.status}`);
     if (data.status === "SUCCEEDED" && data.model_urls?.glb) {
-      const glbResp = await fetch(data.model_urls.glb);
-      const glbBuf = Buffer.from(await glbResp.arrayBuffer());
-      return { status: "SUCCEEDED", progress: 100, glbBase64: glbBuf.toString("base64") };
+      const glbBase64 = await fetchRemoteGlbBase64(data.model_urls.glb);
+      return { status: "SUCCEEDED", progress: 100, glbBase64 };
     }
     if (data.status === "FAILED" || data.status === "EXPIRED") {
       return { status: "FAILED", error: data.task_error?.message || data.status };
@@ -318,17 +429,18 @@ async function pollAi3dJob(body) {
 
   if (provider === "tripo") {
     const key = String(body.apiKey || process.env.TRIPO_API_KEY || "").trim();
+    if (!key) throw makeHttpError(400, "TRIPO_API_KEY is required to poll Tripo tasks");
     const resp = await fetch(`https://api.tripo3d.ai/v2/openapi/task/${encodeURIComponent(taskId)}`, {
       headers: { Authorization: `Bearer ${key}` },
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
-    const data = await resp.json();
-    if (!resp.ok) throw new Error(data.message || `Tripo status HTTP ${resp.status}`);
+    const data = await readJsonSafe(resp);
+    if (!resp.ok) throw makeHttpError(502, data.message || `Tripo status HTTP ${resp.status}`);
     const task = data.data || {};
     if (task.status === "success" && (task.output?.model || task.output?.pbr_model)) {
       const modelUrl = task.output.pbr_model || task.output.model;
-      const glbResp = await fetch(modelUrl);
-      const glbBuf = Buffer.from(await glbResp.arrayBuffer());
-      return { status: "SUCCEEDED", progress: 100, glbBase64: glbBuf.toString("base64") };
+      const glbBase64 = await fetchRemoteGlbBase64(modelUrl);
+      return { status: "SUCCEEDED", progress: 100, glbBase64 };
     }
     if (task.status === "failed" || task.status === "cancelled") {
       return { status: "FAILED", error: task.status };
@@ -336,7 +448,7 @@ async function pollAi3dJob(body) {
     return { status: "PENDING", progress: Number(task.progress || 15) };
   }
 
-  throw new Error(`Polling not supported for provider: ${provider}`);
+  throw makeHttpError(400, `Polling not supported for provider: ${provider}`);
 }
 
 const server = http.createServer(async (req, res) => {
@@ -412,90 +524,151 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  fs.stat(filePath, (err, stats) => {
-    if (err || !stats.isFile()) {
+  fs.realpath(filePath, (rpErr, realFilePath) => {
+    if (rpErr) {
       setSecurityHeaders(res);
       res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
       res.end("Not Found");
       return;
     }
-
-    const ext = path.extname(filePath).toLowerCase();
-    const contentType = MIME_TYPES[ext] || "application/octet-stream";
-    const etag = `W/"${stats.size}-${Math.floor(stats.mtimeMs)}"`;
-    const cacheHeader = ext === ".glb" || ext === ".png" ? "public, max-age=3600" : "no-cache";
-    setSecurityHeaders(res);
-
-    if (req.headers["if-none-match"] === etag) {
-      res.writeHead(304, { ETag: etag, "Cache-Control": cacheHeader });
-      res.end();
+    if (realFilePath !== REAL_ROOT_DIR && !realFilePath.startsWith(REAL_ROOT_DIR + path.sep)) {
+      setSecurityHeaders(res);
+      res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("Forbidden");
       return;
     }
 
-    const rangeHeader = req.headers.range;
-    if (rangeHeader && /^bytes=\d*-\d*$/.test(rangeHeader)) {
-      const [startStr, endStr] = rangeHeader.replace("bytes=", "").split("-");
-      const start = startStr ? Number(startStr) : 0;
-      const end = endStr ? Math.min(Number(endStr), stats.size - 1) : stats.size - 1;
-      if (Number.isNaN(start) || Number.isNaN(end) || start > end || start >= stats.size) {
-        res.writeHead(416, { "Content-Range": `bytes */${stats.size}` });
+    fs.stat(realFilePath, (err, stats) => {
+      if (err || !stats.isFile()) {
+        setSecurityHeaders(res);
+        res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+        res.end("Not Found");
+        return;
+      }
+
+      const ext = path.extname(realFilePath).toLowerCase();
+      const contentType = MIME_TYPES[ext] || "application/octet-stream";
+      const acceptGzip = /\bgzip\b/i.test(req.headers["accept-encoding"] || "");
+      const useGzip = acceptGzip && COMPRESSIBLE_EXTS.has(ext) && stats.size > 512 && req.method === "GET" && !req.headers.range;
+      const baseEtag = `W/"${stats.size}-${Math.floor(stats.mtimeMs)}"`;
+      const etag = useGzip ? `W/"${stats.size}-${Math.floor(stats.mtimeMs)}-gz"` : baseEtag;
+      const cacheHeader = ext === ".glb" || ext === ".png" ? "public, max-age=3600" : "no-cache";
+      setSecurityHeaders(res);
+
+      if (req.headers["if-none-match"] === etag) {
+        res.writeHead(304, { ETag: etag, "Cache-Control": cacheHeader, Vary: "Accept-Encoding" });
         res.end();
         return;
       }
-      res.writeHead(206, {
-        "Content-Type": contentType,
-        "Content-Range": `bytes ${start}-${end}/${stats.size}`,
-        "Content-Length": end - start + 1,
-        "Accept-Ranges": "bytes",
-        ETag: etag,
-        "Cache-Control": cacheHeader,
-      });
-      if (req.method === "HEAD") { res.end(); return; }
-      fs.createReadStream(filePath, { start, end }).pipe(res);
-      return;
-    }
 
-    const acceptGzip = /\bgzip\b/i.test(req.headers["accept-encoding"] || "");
-    if (acceptGzip && COMPRESSIBLE_EXTS.has(ext) && stats.size > 512 && req.method === "GET") {
+      const rangeHeader = req.headers.range;
+      if (rangeHeader && /^bytes=\d*-\d*$/.test(rangeHeader) && rangeHeader !== "bytes=-") {
+        const [startStr, endStr] = rangeHeader.replace("bytes=", "").split("-");
+        let start;
+        let end;
+        if (!startStr && endStr) {
+          const suffix = Number(endStr);
+          if (Number.isNaN(suffix) || suffix <= 0) {
+            res.writeHead(416, { "Content-Range": `bytes */${stats.size}` });
+            res.end();
+            return;
+          }
+          start = Math.max(0, stats.size - suffix);
+          end = stats.size - 1;
+        } else {
+          start = startStr ? Number(startStr) : 0;
+          end = endStr ? Math.min(Number(endStr), stats.size - 1) : stats.size - 1;
+        }
+        if (Number.isNaN(start) || Number.isNaN(end) || start > end || start >= stats.size) {
+          res.writeHead(416, { "Content-Range": `bytes */${stats.size}` });
+          res.end();
+          return;
+        }
+        res.writeHead(206, {
+          "Content-Type": contentType,
+          "Content-Range": `bytes ${start}-${end}/${stats.size}`,
+          "Content-Length": end - start + 1,
+          "Accept-Ranges": "bytes",
+          ETag: baseEtag,
+          "Cache-Control": cacheHeader,
+        });
+        if (req.method === "HEAD") { res.end(); return; }
+        const rStream = fs.createReadStream(realFilePath, { start, end });
+        res.on("close", () => { if (!rStream.destroyed) rStream.destroy(); });
+        rStream.on("error", () => {
+          if (!res.headersSent) {
+            res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
+            res.end("Internal Server Error");
+          } else {
+            res.destroy();
+          }
+        });
+        rStream.pipe(res);
+        return;
+      }
+
+      if (useGzip) {
+        res.writeHead(200, {
+          "Content-Type": contentType,
+          "Content-Encoding": "gzip",
+          Vary: "Accept-Encoding",
+          ETag: etag,
+          "Cache-Control": cacheHeader,
+        });
+        const src = fs.createReadStream(realFilePath);
+        const gz = zlib.createGzip({ level: 6 });
+        res.on("close", () => {
+          if (!src.destroyed) src.destroy();
+          if (!gz.destroyed) gz.destroy();
+        });
+        const onPipeError = () => {
+          if (!src.destroyed) src.destroy();
+          if (!gz.destroyed) gz.destroy();
+          if (!res.headersSent) {
+            res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
+            res.end("Internal Server Error");
+          } else {
+            res.destroy();
+          }
+        };
+        src.on("error", onPipeError);
+        gz.on("error", onPipeError);
+        src.pipe(gz).pipe(res);
+        return;
+      }
+
       res.writeHead(200, {
         "Content-Type": contentType,
-        "Content-Encoding": "gzip",
+        "Content-Length": stats.size,
+        "Accept-Ranges": "bytes",
+        ETag: baseEtag,
         Vary: "Accept-Encoding",
-        ETag: etag,
         "Cache-Control": cacheHeader,
       });
-      const src = fs.createReadStream(filePath);
-      const gz = zlib.createGzip({ level: 6 });
-      res.on("close", () => { if (!src.destroyed) src.destroy(); });
-      src.pipe(gz).pipe(res);
-      return;
-    }
 
-    res.writeHead(200, {
-      "Content-Type": contentType,
-      "Content-Length": stats.size,
-      "Accept-Ranges": "bytes",
-      ETag: etag,
-      "Cache-Control": cacheHeader,
+      if (req.method === "HEAD") {
+        res.end();
+        return;
+      }
+
+      const stream = fs.createReadStream(realFilePath);
+      res.on("close", () => { if (!stream.destroyed) stream.destroy(); });
+      stream.on("error", () => {
+        if (!res.headersSent) {
+          res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
+          res.end("Internal Server Error");
+        } else {
+          res.destroy();
+        }
+      });
+      stream.pipe(res);
     });
-
-    if (req.method === "HEAD") {
-      res.end();
-      return;
-    }
-
-    const stream = fs.createReadStream(filePath);
-    res.on("close", () => { if (!stream.destroyed) stream.destroy(); });
-    stream.on("error", () => {
-      if (!res.headersSent) res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
-      res.end("Internal Server Error");
-    });
-    stream.pipe(res);
   });
 });
 
 function shutdown() {
   server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 2500).unref();
 }
 process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);

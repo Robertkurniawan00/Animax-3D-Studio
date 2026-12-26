@@ -57,53 +57,63 @@ const ENGINE_PROFILES = {
 
 export function evaluateEngineCompatibility(profileKey, stats, boundsSize, minY, topo = null) {
   const profile = ENGINE_PROFILES[profileKey] || ENGINE_PROFILES.unity;
+  const tris = Number.isFinite(stats?.triangles) ? stats.triangles : 0;
+  const safeMinY = Number.isFinite(minY) ? minY : 0;
+  const bx = Number.isFinite(boundsSize?.x) ? boundsSize.x : 0;
+  const by = Number.isFinite(boundsSize?.y) ? boundsSize.y : 0;
+  const bz = Number.isFinite(boundsSize?.z) ? boundsSize.z : 0;
   const checks = [];
 
-  if (stats.triangles > profile.maxTrisCritical) {
+  if (tris > profile.maxTrisCritical) {
     checks.push({
       level: "error",
-      text: `Polycount ${stats.triangles.toLocaleString()} tris melebihi batas ideal ${profile.label} (${profile.maxTrisCritical.toLocaleString()}). Gunakan LOD Decimate di tab Stage.`,
+      text: `Polycount ${tris.toLocaleString()} tris melebihi batas ideal ${profile.label} (${profile.maxTrisCritical.toLocaleString()}). Gunakan LOD Decimate di tab Stage.`,
     });
-  } else if (stats.triangles > profile.maxTrisWarn) {
+  } else if (tris > profile.maxTrisWarn) {
     checks.push({
       level: "warn",
-      text: `Polycount ${stats.triangles.toLocaleString()} tris cukup berat untuk ${profile.label}; disarankan LOD ≤ ${profile.maxTrisWarn.toLocaleString()} tris.`,
+      text: `Polycount ${tris.toLocaleString()} tris cukup berat untuk ${profile.label}; disarankan LOD <= ${profile.maxTrisWarn.toLocaleString()} tris.`,
     });
   } else {
     checks.push({
       level: "ok",
-      text: `Polycount ${stats.triangles.toLocaleString()} tris aman untuk ${profile.label}.`,
+      text: `Polycount ${tris.toLocaleString()} tris aman untuk ${profile.label}.`,
     });
   }
 
   if (profileKey !== "print3d") {
     checks.push({
-      level: stats.hasUV ? "ok" : "warn",
-      text: stats.hasUV ? "UV Channel 0 tersedia untuk tekstur PBR." : "Tidak ada UV coordinates; tekstur tidak akan ter-mapping.",
+      level: stats?.hasUV ? "ok" : "warn",
+      text: stats?.hasUV ? "UV Channel 0 tersedia untuk tekstur PBR." : "Tidak ada UV coordinates; tekstur tidak akan ter-mapping.",
     });
     checks.push({
-      level: stats.hasSkin ? "ok" : "warn",
-      text: stats.hasSkin ? "Armature / Skinning terdeteksi (siap animasi)." : "Mesh statis (0 bones); perlu rigging jika ingin animasi karakter.",
+      level: stats?.hasSkin ? "ok" : "warn",
+      text: stats?.hasSkin ? "Armature / Skinning terdeteksi (siap animasi)." : "Mesh statis (0 bones); perlu rigging jika ingin animasi karakter.",
     });
   } else {
     checks.push({
       level: "ok",
-      text: `Dimensi model ${boundsSize.x.toFixed(2)}×${boundsSize.y.toFixed(2)}×${boundsSize.z.toFixed(2)}m (ekspor .STL binary untuk slicer).`,
+      text: `Dimensi model ${bx.toFixed(2)}x${by.toFixed(2)}x${bz.toFixed(2)}m (ekspor .STL binary untuk slicer).`,
     });
     if (topo && !topo.topologySkipped) {
       checks.push({
         level: topo.isWatertight ? "ok" : "warn",
         text: topo.isWatertight
-          ? `Manifold Watertight ✓ (Vol ≈ ${topo.volumeCm3.toFixed(0)} cm³, Area ${topo.areaM2.toFixed(2)} m²).`
+          ? `Manifold Watertight OK (Vol ~ ${topo.volumeCm3.toFixed(0)} cm3, Area ${topo.areaM2.toFixed(2)} m2).`
           : `Non-manifold/terbuka: ${topo.openEdges} open edge, ${topo.nonManifoldEdges} non-manifold edge (periksa shell di slicer).`,
+      });
+    } else {
+      checks.push({
+        level: "warn",
+        text: "Pemeriksaan manifold/watertight dilewati (mesh sangat padat atau data topologi belum tersedia).",
       });
     }
   }
 
-  const grounded = Math.abs(minY) <= 0.06;
+  const grounded = Math.abs(safeMinY) <= 0.06;
   checks.push({
     level: grounded ? "ok" : "warn",
-    text: grounded ? `Ground offset minY=${minY.toFixed(3)}m (dekat lantai 0).` : `Pivot dasar di minY=${minY.toFixed(3)}m; klik "Snap ke Lantai" sebelum ekspor.`,
+    text: grounded ? `Ground offset minY=${safeMinY.toFixed(3)}m (dekat lantai 0).` : `Pivot dasar di minY=${safeMinY.toFixed(3)}m; klik "Snap ke Lantai" sebelum ekspor.`,
   });
 
   return { profile, checks };

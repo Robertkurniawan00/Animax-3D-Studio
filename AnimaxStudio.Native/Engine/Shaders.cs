@@ -180,7 +180,7 @@ vec3 evalMatCap(vec3 vn) {
     } else if (uMatCapPreset == 1) {
         float sky = smoothstep(-0.2, 0.4, vn.y + 0.15 * sin(m.x * 12.0));
         vec3 base = mix(vec3(0.18, 0.21, 0.27), vec3(0.84, 0.89, 0.96), sky);
-        return base + pow(spec, 0.5) * vec3(0.55) + rim * vec3(0.25);
+        return base + pow(max(spec, 0.0001), 0.5) * vec3(0.55) + rim * vec3(0.25);
     } else if (uMatCapPreset == 2) {
         return vec3(0.62, 0.66, 0.72) + light1 * vec3(0.30, 0.31, 0.34) + spec * vec3(0.45) + rim * vec3(0.16, 0.19, 0.24);
     } else if (uMatCapPreset == 3) {

@@ -10,17 +10,30 @@ export const ENGINE_META = {
   "trimesh-py": { lang: "Python", ext: ".py" },
 };
 
+function escapeCodeStr(str) {
+  return String(str || "asset.glb").replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/"/g, '\\"').replace(/[\r\n]/g, "");
+}
+
+function fmt(num, fallback = 0) {
+  return (Number.isFinite(num) ? num : fallback).toFixed(2);
+}
+
 export function generateEngineCode(engineKey, ctx) {
   const { file, camPos, camTarget, exposure, ambient, sun, bgHex, turntable, turntableSpeed } = ctx;
-  const cx = camPos.x.toFixed(2);
-  const cy = camPos.y.toFixed(2);
-  const cz = camPos.z.toFixed(2);
-  const tx = camTarget.x.toFixed(2);
-  const ty = camTarget.y.toFixed(2);
-  const tz = camTarget.z.toFixed(2);
-  const exp = exposure.toFixed(2);
-  const amb = ambient.toFixed(2);
-  const sunStr = sun.toFixed(2);
+  const safeFile = escapeCodeStr(String(file || "animax_asset.glb").replace(/^\.?\//, ""));
+  const safeBg = /^#[0-9a-fA-F]{6}$/.test(String(bgHex || "")) ? bgHex : "#141517";
+  const cx = fmt(camPos?.x, 1.25);
+  const cy = fmt(camPos?.y, 1.32);
+  const cz = fmt(camPos?.z, 2.75);
+  const tx = fmt(camTarget?.x, 0);
+  const ty = fmt(camTarget?.y, 0.96);
+  const tz = fmt(camTarget?.z, 0);
+  const safeExp = Number.isFinite(exposure) ? exposure : 1.05;
+  const exp = safeExp.toFixed(2);
+  const amb = fmt(ambient, 0.58);
+  const safeSun = Number.isFinite(sun) ? sun : 2.25;
+  const sunStr = safeSun.toFixed(2);
+  const safeSpeed = Number.isFinite(turntableSpeed) ? turntableSpeed : 0.6;
 
   switch (engineKey) {
     case "three-js":
@@ -29,7 +42,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color('${bgHex}');
+scene.background = new THREE.Color('${safeBg}');
 
 const camera = new THREE.PerspectiveCamera(36, window.innerWidth / window.innerHeight, 0.05, 100);
 camera.position.set(${cx}, ${cy}, ${cz});
@@ -48,7 +61,7 @@ const keyLight = new THREE.DirectionalLight(0xfff6ea, ${sunStr});
 keyLight.position.set(2.4, 3.6, 2.8);
 scene.add(keyLight);
 
-new GLTFLoader().load('./${file}', (gltf) => {
+new GLTFLoader().load('./${safeFile}', (gltf) => {
   gltf.scene.rotation.y = Math.PI;
   scene.add(gltf.scene);
 });
@@ -66,7 +79,7 @@ import { Canvas } from '@react-three/fiber';
 import { OrbitControls, useGLTF, Environment } from '@react-three/drei';
 
 function AnimaxAsset() {
-  const { scene } = useGLTF('/${file}');
+  const { scene } = useGLTF('/${safeFile}');
   return <primitive object={scene} rotation={[0, Math.PI, 0]} />;
 }
 
@@ -76,7 +89,7 @@ export default function AnimaxScene() {
       shadows
       camera={{ position: [${cx}, ${cy}, ${cz}], fov: 36 }}
       gl={{ toneMappingExposure: ${exp} }}
-      style={{ width: '100vw', height: '100vh', background: '${bgHex}' }}
+      style={{ width: '100vw', height: '100vh', background: '${safeBg}' }}
     >
       <hemisphereLight args={['#f3f7ff', '#262933', ${amb}]} />
       <directionalLight position={[2.4, 3.6, 2.8]} intensity={${sunStr}} castShadow />
@@ -96,7 +109,7 @@ import '@babylonjs/loaders/glTF';
 const canvas = document.getElementById('renderCanvas') as HTMLCanvasElement;
 const engine = new Engine(canvas, true);
 const scene = new Scene(engine);
-scene.clearColor = Color4.FromHexString('${bgHex}FF');
+scene.clearColor = Color4.FromHexString('${safeBg}FF');
 
 const camera = new ArcRotateCamera('cam', Math.PI / 2, 1.3, 3.1, new Vector3(${tx}, ${ty}, ${tz}), scene);
 camera.setPosition(new Vector3(${cx}, ${cy}, ${cz}));
@@ -106,8 +119,11 @@ new HemisphericLight('hemi', new Vector3(0, 1, 0), scene).intensity = ${amb};
 const key = new DirectionalLight('key', new Vector3(-2.4, -3.6, -2.8), scene);
 key.intensity = ${sunStr};
 
-SceneLoader.ImportMeshAsync('', './', '${file}', scene).then((res) => {
-  res.meshes[0].rotation = new Vector3(0, Math.PI, 0);
+SceneLoader.ImportMeshAsync('', './', '${safeFile}', scene).then((res) => {
+  if (res.meshes.length > 0) {
+    res.meshes[0].rotationQuaternion = null;
+    res.meshes[0].rotation = new Vector3(0, Math.PI, 0);
+  }
 });
 
 engine.runRenderLoop(() => scene.render());`;
@@ -117,7 +133,7 @@ engine.runRenderLoop(() => scene.render());`;
 
 public class AnimaxAssetLoader : MonoBehaviour
 {
-    public float turntableSpeed = ${(turntableSpeed * 30).toFixed(1)}f;
+    public float turntableSpeed = ${(safeSpeed * 30).toFixed(1)}f;
     public bool autoRotate = ${turntable ? "true" : "false"};
     public Light keyLight;
 
@@ -150,7 +166,10 @@ public:
     UStaticMeshComponent* CharacterMesh;
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite)
-    float TurntableYawSpeed = ${(turntableSpeed * 30).toFixed(1)}f;
+    bool bAutoRotate = ${turntable ? "true" : "false"};
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite)
+    float TurntableYawSpeed = ${(safeSpeed * 30).toFixed(1)}f;
 
     AAnimaxAssetActor()
     {
@@ -163,14 +182,15 @@ public:
     virtual void Tick(float DeltaTime) override
     {
         Super::Tick(DeltaTime);
-        AddActorWorldRotation(FRotator(0.f, TurntableYawSpeed * DeltaTime, 0.f));
+        if (bAutoRotate)
+            AddActorWorldRotation(FRotator(0.f, TurntableYawSpeed * DeltaTime, 0.f));
     }
 };`;
 
     case "godot-gd":
       return `extends Node3D
 
-@export var turntable_speed: float = ${turntableSpeed.toFixed(2)}
+@export var turntable_speed: float = ${safeSpeed.toFixed(2)}
 @export var auto_rotate: bool = ${turntable ? "true" : "false"}
 
 func _ready() -> void:
@@ -184,13 +204,13 @@ func _process(delta: float) -> void:
     case "blender-py":
       return `import bpy, math
 
-bpy.ops.import_scene.gltf(filepath="${file}")
+bpy.ops.import_scene.gltf(filepath="${safeFile}")
 for obj in bpy.context.selected_objects:
     if obj.parent is None:
         obj.rotation_euler.z = math.pi
 
 scene = bpy.context.scene
-scene.view_settings.exposure = ${Math.log2(Math.max(0.1, exposure)).toFixed(2)}
+scene.view_settings.exposure = ${Math.log2(Math.max(0.1, safeExp)).toFixed(2)}
 if scene.camera:
     scene.camera.location = (${cx}, -${cz}, ${cy})`;
 
@@ -199,11 +219,11 @@ if scene.camera:
 
 fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
     commands.spawn((
-        SceneRoot(asset_server.load("${file}#Scene0")),
+        SceneRoot(asset_server.load("${safeFile}#Scene0")),
         Transform::from_rotation(Quat::from_rotation_y(std::f32::consts::PI)),
     ));
     commands.spawn((
-        DirectionalLight { illuminance: ${(sun * 4500).toFixed(0)}.0, shadows_enabled: true, ..default() },
+        DirectionalLight { illuminance: ${(safeSun * 4500).toFixed(0)}.0, shadows_enabled: true, ..default() },
         Transform::from_xyz(2.4, 3.6, 2.8).looking_at(Vec3::ZERO, Vec3::Y),
     ));
     commands.spawn((
@@ -216,11 +236,11 @@ fn setup(mut commands: Commands, asset_server: Res<AssetServer>) {
     default:
       return `import trimesh
 
-scene = trimesh.load("${file}")
-print("Meshes:", len(scene.geometry))
-print("Bounds (m):", scene.bounds)
-print("Extents WxHxD (m):", scene.extents)
-total_tris = sum(len(g.faces) for g in scene.geometry.values())
-print("Total triangles:", total_tris)`;
+loaded = trimesh.load("${safeFile}")
+geoms = list(loaded.geometry.values()) if isinstance(loaded, trimesh.Scene) else [loaded]
+print("Meshes:", len(geoms))
+print("Bounds (m):", loaded.bounds)
+print("Extents WxHxD (m):", loaded.extents)
+print("Total triangles:", sum(len(g.faces) for g in geoms))`;
   }
 }

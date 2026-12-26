@@ -1126,7 +1126,7 @@ public static class GeometryOps
             var profile = type switch
             {
                 "vase" => new (float r, float y)[] { (0f, 0f), (0.20f, 0f), (0.24f, 0.12f), (0.35f, 0.36f), (0.30f, 0.58f), (0.16f, 0.78f), (0.22f, 0.94f), (0f, 1.0f) },
-                "goblet" => new (float r, float y)[] { (0f, 0f), (0.24f, 0f), (0.22f, 0.06f), (0.06f, 0.14f), (0.055f, 0.44f), (0.28f, 0.66f), (0.30f, 0.96f), (0f, 0.54f) },
+                "goblet" => new (float r, float y)[] { (0f, 0f), (0.24f, 0f), (0.22f, 0.06f), (0.06f, 0.14f), (0.055f, 0.44f), (0.28f, 0.66f), (0.30f, 0.96f), (0.25f, 0.96f), (0f, 0.54f) },
                 "pillar" => new (float r, float y)[] { (0f, 0f), (0.32f, 0f), (0.32f, 0.08f), (0.22f, 0.16f), (0.19f, 0.80f), (0.33f, 0.94f), (0.33f, 1.0f), (0f, 1.0f) },
                 "pawn" => new (float r, float y)[] { (0f, 0f), (0.30f, 0f), (0.28f, 0.10f), (0.14f, 0.48f), (0.19f, 0.56f), (0.09f, 0.63f), (0.17f, 0.80f), (0f, 0.98f) },
                 _ => new (float r, float y)[] { (0f, 0f), (0.24f, 0f), (0.31f, 0.14f), (0.32f, 0.30f), (0.18f, 0.50f), (0.10f, 0.64f), (0.10f, 0.82f), (0.14f, 0.88f), (0f, 0.90f) }
@@ -1147,7 +1147,7 @@ public static class GeometryOps
         float curH = Math.Clamp((bMax - bMin).Y / MathF.Max(0.1f, node.Scale.Y), 0.5f, 2.5f);
         float s = curH / 1.7f;
 
-        var posed = CreatePrefabNode("humanoid", node.Name, curH);
+        var posed = new SceneNode { Name = node.Name, PrimitiveType = "humanoid" };
         float armAngle = poseKey switch
         {
             "tpose" => 1.48f,
@@ -1159,7 +1159,6 @@ public static class GeometryOps
 
         // Re-pose arm parts (indices 5..12) around shoulder Y = 1.32*s cleanly
         var armY = 1.32f * s;
-        posed.Parts.Clear();
         var baseBody = CreatePrefabNode("humanoid", node.Name, curH);
         for (int i = 0; i < 4; i++) posed.Parts.Add(baseBody.Parts[i]);
 

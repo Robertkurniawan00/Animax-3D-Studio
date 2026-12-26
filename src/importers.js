@@ -40,8 +40,13 @@ function wrapGeometryAsMesh(geometry, name, colorHex = 0xb8c0cc) {
 }
 
 export function import3DFileFromDisk(file, onSuccess, onError) {
-  const ext = file.name.split(".").pop().toLowerCase();
-  const baseName = file.name.replace(/\.[^/.]+$/, "");
+  const dotIdx = file.name.lastIndexOf(".");
+  if (dotIdx <= 0) {
+    onError(new Error("File has no recognized 3D extension."), "");
+    return;
+  }
+  const ext = file.name.slice(dotIdx + 1).toLowerCase();
+  const baseName = file.name.slice(0, dotIdx);
   const url = URL.createObjectURL(file);
 
   const cleanupAndDone = (root, animations = []) => {
@@ -54,30 +59,34 @@ export function import3DFileFromDisk(file, onSuccess, onError) {
     onError(err, ext);
   };
 
-  switch (ext) {
-    case "glb":
-    case "gltf":
-      gltfLoader.load(url, (gltf) => cleanupAndDone(gltf.scene, gltf.animations || []), undefined, fail);
-      break;
-    case "fbx":
-      fbxLoader.load(url, (group) => cleanupAndDone(group, group.animations || []), undefined, fail);
-      break;
-    case "obj":
-      objLoader.load(url, (group) => cleanupAndDone(group, []), undefined, fail);
-      break;
-    case "stl":
-      stlLoader.load(url, (geom) => cleanupAndDone(wrapGeometryAsMesh(geom, baseName), []), undefined, fail);
-      break;
-    case "ply":
-      plyLoader.load(url, (geom) => cleanupAndDone(wrapGeometryAsMesh(geom, baseName), []), undefined, fail);
-      break;
-    case "dae":
-      colladaLoader.load(url, (dae) => cleanupAndDone(dae.scene, dae.scene.animations || []), undefined, fail);
-      break;
-    case "3mf":
-      threeMfLoader.load(url, (group) => cleanupAndDone(group, []), undefined, fail);
-      break;
-    default:
-      fail(new Error(`Unsupported extension .${ext}`));
+  try {
+    switch (ext) {
+      case "glb":
+      case "gltf":
+        gltfLoader.load(url, (gltf) => cleanupAndDone(gltf.scene, gltf.animations || []), undefined, fail);
+        break;
+      case "fbx":
+        fbxLoader.load(url, (group) => cleanupAndDone(group, group.animations || []), undefined, fail);
+        break;
+      case "obj":
+        objLoader.load(url, (group) => cleanupAndDone(group, []), undefined, fail);
+        break;
+      case "stl":
+        stlLoader.load(url, (geom) => cleanupAndDone(wrapGeometryAsMesh(geom, baseName), []), undefined, fail);
+        break;
+      case "ply":
+        plyLoader.load(url, (geom) => cleanupAndDone(wrapGeometryAsMesh(geom, baseName), []), undefined, fail);
+        break;
+      case "dae":
+        colladaLoader.load(url, (dae) => cleanupAndDone(dae.scene, dae.scene.animations || []), undefined, fail);
+        break;
+      case "3mf":
+        threeMfLoader.load(url, (group) => cleanupAndDone(group, []), undefined, fail);
+        break;
+      default:
+        fail(new Error(`Unsupported extension .${ext}`));
+    }
+  } catch (err) {
+    fail(err);
   }
 }

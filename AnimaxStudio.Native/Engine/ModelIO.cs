@@ -78,7 +78,7 @@ public static class ModelIO
             int chunkLen = BitConverter.ToInt32(all, offset);
             uint chunkType = BitConverter.ToUInt32(all, offset + 4);
             offset += 8;
-            if (offset + chunkLen > all.Length) break;
+            if (chunkLen < 0 || chunkLen > all.Length - offset) break;
             if (chunkType == 0x4E4F534A) jsonBytes = all.AsSpan(offset, chunkLen).ToArray();
             else if (chunkType == 0x004E4942) binBytes = all.AsSpan(offset, chunkLen).ToArray();
             offset += chunkLen;
@@ -122,8 +122,8 @@ public static class ModelIO
                     }
                     else
                     {
-                        string p = Path.Combine(baseDir, Uri.UnescapeDataString(uri));
-                        buffers.Add(File.Exists(p) ? File.ReadAllBytes(p) : Array.Empty<byte>());
+                        string? p = ResolveContainedPath(baseDir, Uri.UnescapeDataString(uri));
+                        buffers.Add(p != null && File.Exists(p) ? File.ReadAllBytes(p) : Array.Empty<byte>());
                     }
                 }
                 else
@@ -141,14 +141,19 @@ public static class ModelIO
         byte[] GetBufferViewSpan(int bvIdx, out int byteStride)
         {
             byteStride = 0;
-            var bv = root.GetProperty("bufferViews")[bvIdx];
+            var bvArr = root.GetProperty("bufferViews");
+            if (bvIdx < 0 || bvIdx >= bvArr.GetArrayLength()) return Array.Empty<byte>();
+            var bv = bvArr[bvIdx];
             int bufIdx = bv.TryGetProperty("buffer", out var bp) ? bp.GetInt32() : 0;
             int bvOffset = bv.TryGetProperty("byteOffset", out var bo) ? bo.GetInt32() : 0;
             int bvLen = bv.GetProperty("byteLength").GetInt32();
             if (bv.TryGetProperty("byteStride", out var bs)) byteStride = bs.GetInt32();
+            if (bufIdx < 0 || bufIdx >= buffers.Count || bvOffset < 0 || bvLen < 0) return Array.Empty<byte>();
             byte[] buf = buffers[bufIdx];
-            byte[] slice = new byte[bvLen];
-            Buffer.BlockCopy(buf, bvOffset, slice, 0, Math.Min(bvLen, buf.Length - bvOffset));
+            if (bvOffset >= buf.Length) return Array.Empty<byte>();
+            int count = Math.Min(bvLen, buf.Length - bvOffset);
+            byte[] slice = new byte[count];
+            Buffer.BlockCopy(buf, bvOffset, slice, 0, count);
             return slice;
         }
 
@@ -180,8 +185,8 @@ public static class ModelIO
                     }
                     else
                     {
-                        string p = Path.Combine(baseDir, Uri.UnescapeDataString(uri));
-                        if (File.Exists(p)) img = DecodeImageBytes(File.ReadAllBytes(p));
+                        string? p = ResolveContainedPath(baseDir, Uri.UnescapeDataString(uri));
+                        if (p != null && File.Exists(p)) img = DecodeImageBytes(File.ReadAllBytes(p));
                     }
                 }
             }
@@ -418,8 +423,11 @@ public static class ModelIO
             switch (tok[0])
             {
                 case "mtllib" when tok.Length >= 2:
-                    LoadMtlFile(Path.Combine(dir, line[7..].Trim()), dir, mtls);
+                {
+                    string? mtlPath = ResolveContainedPath(dir, line[7..].Trim());
+                    if (mtlPath != null) LoadMtlFile(mtlPath, dir, mtls);
                     break;
+                }
                 case "usemtl" when tok.Length >= 2:
                     currentMat = tok[1];
                     EnsureGroup(currentMat);
@@ -510,18 +518,27 @@ public static class ModelIO
                     break;
                 case "map_Kd" when cur != null && tok.Length >= 2:
                 {
-                    string texPath = Path.Combine(dir, line[7..].Trim());
-                    if (File.Exists(texPath)) cur.DiffuseTexture = DecodeImageBytes(File.ReadAllBytes(texPath));
+                    string? texPath = ResolveContainedPath(dir, line[7..].Trim());
+                    if (texPath != null && File.Exists(texPath)) cur.DiffuseTexture = DecodeImageBytes(File.ReadAllBytes(texPath));
                     break;
                 }
                 case "map_Bump" or "bump" when cur != null && tok.Length >= 2:
                 {
-                    string texPath = Path.Combine(dir, tok[^1]);
-                    if (File.Exists(texPath)) cur.NormalTexture = DecodeImageBytes(File.ReadAllBytes(texPath));
+                    string? texPath = ResolveContainedPath(dir, tok[^1]);
+                    if (texPath != null && File.Exists(texPath)) cur.NormalTexture = DecodeImageBytes(File.ReadAllBytes(texPath));
                     break;
                 }
             }
         }
+    }
+
+    private static string? ResolveContainedPath(string baseDir, string relativePath)
+    {
+        if (string.IsNullOrWhiteSpace(relativePath) || relativePath.Contains('\0')) return null;
+        if (Path.IsPathRooted(relativePath)) return null;
+        string rootFull = Path.GetFullPath(baseDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        string candidate = Path.GetFullPath(Path.Combine(rootFull, relativePath));
+        return candidate.StartsWith(rootFull, StringComparison.OrdinalIgnoreCase) ? candidate : null;
     }
 
     private static int ResolveObjIndex(string s, int count)
@@ -539,8 +556,8 @@ public static class ModelIO
         var uv = new List<float>();
         var idx = new List<uint>();
 
-        bool isAscii = data.Length > 80 && Encoding.ASCII.GetString(data, 0, Math.Min(256, data.Length)).Contains("facet normal");
-        if (isAscii && BitConverter.ToUInt32(data, 80) * 50 + 84 != data.Length)
+        bool isAscii = data.Length >= 84 && Encoding.ASCII.GetString(data, 0, Math.Min(256, data.Length)).Contains("facet normal");
+        if (isAscii && (ulong)BitConverter.ToUInt32(data, 80) * 50UL + 84UL != (ulong)data.Length)
         {
             Vec3 curNorm = Vec3.UnitY;
             foreach (string raw in File.ReadLines(path))
@@ -600,8 +617,16 @@ public static class ModelIO
         while ((line = sr.ReadLine()) != null)
         {
             line = line.Trim();
-            if (line.StartsWith("element vertex")) vertCount = int.Parse(line.Split(' ')[2]);
-            else if (line.StartsWith("element face")) faceCount = int.Parse(line.Split(' ')[2]);
+            if (line.StartsWith("element vertex"))
+            {
+                var pt = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                if (pt.Length >= 3) vertCount = int.Parse(pt[2]);
+            }
+            else if (line.StartsWith("element face"))
+            {
+                var pt = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                if (pt.Length >= 3) faceCount = int.Parse(pt[2]);
+            }
             else if (line == "end_header") break;
         }
 
@@ -657,8 +682,8 @@ public static class ModelIO
             foreach (var tr in meshEl.Descendants().Where(e => e.Name.LocalName == "triangle"))
             {
                 idx.Add(uint.Parse(tr.Attribute("v1")?.Value ?? "0"));
+                idx.Add(uint.Parse(tr.Attribute("v3")?.Value ?? "0")); // Flip winding after Y/Z axis swap
                 idx.Add(uint.Parse(tr.Attribute("v2")?.Value ?? "0"));
-                idx.Add(uint.Parse(tr.Attribute("v3")?.Value ?? "0"));
             }
             if (pos.Count >= 9 && idx.Count >= 3)
             {

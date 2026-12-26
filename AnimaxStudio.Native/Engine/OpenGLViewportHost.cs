@@ -813,7 +813,9 @@ public sealed class OpenGLViewportHost : HwndHost
     }
 
     // ==================== RENDER LOOP ====================
-    public void RenderNow()
+    public void RenderNow() => RenderNow(swapBuffers: true);
+
+    private void RenderNow(bool swapBuffers)
     {
         if (_disposed || _hwnd == IntPtr.Zero || _hglrc == IntPtr.Zero) return;
 
@@ -881,7 +883,7 @@ public sealed class OpenGLViewportHost : HwndHost
             RenderAxisCornerGizmo();
         }
 
-        Win32.SwapBuffers(_hdc);
+        if (swapBuffers) Win32.SwapBuffers(_hdc);
         LastDrawCalls = drawCalls;
 
         _frameCounter++;
@@ -1215,8 +1217,13 @@ public sealed class OpenGLViewportHost : HwndHost
     private void RenderAxisCornerGizmo()
     {
         int size = Math.Clamp(Math.Min(_pixelWidth, _pixelHeight) / 8, 72, 104);
-        GL.glViewport(_pixelWidth - size - 8, _pixelHeight - size - 8, size, size);
+        int gx = _pixelWidth - size - 8;
+        int gy = _pixelHeight - size - 8;
+        GL.glViewport(gx, gy, size, size);
+        GL.glEnable(GL.SCISSOR_TEST);
+        GL.glScissor(gx, gy, size, size);
         GL.glClear(GL.DEPTH_BUFFER_BIT);
+        GL.glDisable(GL.SCISSOR_TEST);
 
         float cosP = MathF.Cos(_camPitch);
         Vec3 dir = new(cosP * MathF.Sin(_camYaw), MathF.Sin(_camPitch), cosP * MathF.Cos(_camYaw));
@@ -1331,7 +1338,7 @@ public sealed class OpenGLViewportHost : HwndHost
     // ==================== PNG & 4-IN-1 SHEET CAPTURE ====================
     private byte[] ReadBackbufferBgraFlipped(out int w, out int h)
     {
-        RenderNow();
+        RenderNow(swapBuffers: false);
         Win32.wglMakeCurrent(_hdc, _hglrc);
         w = _pixelWidth;
         h = _pixelHeight;
@@ -1343,6 +1350,7 @@ public sealed class OpenGLViewportHost : HwndHost
                 GL.glReadPixels(0, 0, w, h, GL.RGBA, GL.UNSIGNED_BYTE, (IntPtr)ptr);
             }
         }
+        Win32.SwapBuffers(_hdc);
         byte[] bgra = new byte[w * h * 4];
         int stride = w * 4;
         for (int row = 0; row < h; row++)

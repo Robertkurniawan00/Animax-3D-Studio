@@ -2,6 +2,8 @@ import * as THREE from "three";
 
 const EPSILON = 1e-5;
 const MAX_CSG_POLYS = 6500;
+const MAX_BSP_DEPTH = 48;
+const MAX_POST_SPLIT_POLYS = 45000;
 
 class CsgVertex {
   constructor(pos, normal, uv) {
@@ -12,9 +14,12 @@ class CsgVertex {
   clone() { return new CsgVertex(this.pos, this.normal, this.uv); }
   flip() { this.normal.negate(); }
   interpolate(other, t) {
+    const n = this.normal.clone().lerp(other.normal, t);
+    if (n.lengthSq() > 1e-10) n.normalize();
+    else n.copy(this.normal);
     return new CsgVertex(
       this.pos.clone().lerp(other.pos, t),
-      this.normal.clone().lerp(other.normal, t).normalize(),
+      n,
       this.uv.clone().lerp(other.uv, t)
     );
   }
@@ -72,8 +77,14 @@ class CsgPlane {
             b.push(v.clone());
           }
         }
-        if (f.length >= 3) front.push(new CsgPolygon(f));
-        if (b.length >= 3) back.push(new CsgPolygon(b));
+        if (f.length >= 3) {
+          const pl = CsgPlane.fromPoints(f[0].pos, f[1].pos, f[2].pos);
+          if (pl) front.push(new CsgPolygon(f, pl));
+        }
+        if (b.length >= 3) {
+          const pl = CsgPlane.fromPoints(b[0].pos, b[1].pos, b[2].pos);
+          if (pl) back.push(new CsgPolygon(b, pl));
+        }
         break;
       }
     }
@@ -81,12 +92,10 @@ class CsgPlane {
 }
 
 class CsgPolygon {
-  constructor(vertices) {
+  constructor(vertices, plane = null) {
     this.vertices = vertices;
-    this.plane = CsgPlane.fromPoints(vertices[0].pos, vertices[1].pos, vertices[2].pos)
-      || new CsgPlane(new THREE.Vector3(0, 1, 0), 0);
+    this.plane = plane || CsgPlane.fromPoints(vertices[0].pos, vertices[1].pos, vertices[2].pos);
   }
-  clone() { return new CsgPolygon(this.vertices.map((v) => v.clone())); }
   flip() {
     this.vertices.reverse().forEach((v) => v.flip());
     this.plane.flip();
@@ -99,15 +108,7 @@ class BspNode {
     this.front = null;
     this.back = null;
     this.polygons = [];
-    if (polygons && polygons.length) this.build(polygons);
-  }
-  clone() {
-    const n = new BspNode();
-    n.plane = this.plane && this.plane.clone();
-    n.front = this.front && this.front.clone();
-    n.back = this.back && this.back.clone();
-    n.polygons = this.polygons.map((p) => p.clone());
-    return n;
+    if (polygons && polygons.length) this.build(polygons, 0);
   }
   invert() {
     for (let i = 0; i < this.polygons.length; i++) this.polygons[i].flip();
@@ -116,14 +117,17 @@ class BspNode {
     if (this.back) this.back.invert();
     [this.front, this.back] = [this.back, this.front];
   }
-  clipPolygons(polygons) {
-    if (!this.plane) return polygons.slice();
+  clipPolygons(polygons, depth = 0) {
+    if (!this.plane || depth >= MAX_BSP_DEPTH) return polygons.slice();
     let front = [], back = [];
     for (let i = 0; i < polygons.length; i++) {
       this.plane.splitPolygon(polygons[i], front, back, front, back);
+      if (front.length + back.length > MAX_POST_SPLIT_POLYS) {
+        throw new Error("CSG geometry exploded beyond safe polygon limit.");
+      }
     }
-    front = this.front ? this.front.clipPolygons(front) : front;
-    back = this.back ? this.back.clipPolygons(back) : [];
+    front = this.front ? this.front.clipPolygons(front, depth + 1) : front;
+    back = this.back ? this.back.clipPolygons(back, depth + 1) : [];
     return front.concat(back);
   }
   clipTo(bsp) {
@@ -137,20 +141,27 @@ class BspNode {
     if (this.back) list = list.concat(this.back.allPolygons());
     return list;
   }
-  build(polygons) {
+  build(polygons, depth = 0) {
     if (!polygons.length) return;
+    if (depth >= MAX_BSP_DEPTH) {
+      this.polygons.push(...polygons);
+      return;
+    }
     if (!this.plane) this.plane = polygons[0].plane.clone();
     const front = [], back = [];
     for (let i = 0; i < polygons.length; i++) {
       this.plane.splitPolygon(polygons[i], this.polygons, this.polygons, front, back);
+      if (front.length + back.length + this.polygons.length > MAX_POST_SPLIT_POLYS) {
+        throw new Error("CSG geometry exploded beyond safe polygon limit.");
+      }
     }
     if (front.length) {
       if (!this.front) this.front = new BspNode();
-      this.front.build(front);
+      this.front.build(front, depth + 1);
     }
     if (back.length) {
       if (!this.back) this.back = new BspNode();
-      this.back.build(back);
+      this.back.build(back, depth + 1);
     }
   }
 }
@@ -179,16 +190,17 @@ function extractWorldPolygons(obj) {
       return new CsgVertex(p, n, u);
     };
 
+    const flipWinding = child.matrixWorld.determinant() < 0;
     for (let t = 0; t < triCount; t++) {
       const i0 = idx ? idx.getX(t * 3) : t * 3;
-      const i1 = idx ? idx.getX(t * 3 + 1) : t * 3 + 1;
-      const i2 = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
+      const i1 = idx ? idx.getX(t * 3 + (flipWinding ? 2 : 1)) : t * 3 + (flipWinding ? 2 : 1);
+      const i2 = idx ? idx.getX(t * 3 + (flipWinding ? 1 : 2)) : t * 3 + (flipWinding ? 1 : 2);
       const p0 = new THREE.Vector3(pos.getX(i0), pos.getY(i0), pos.getZ(i0)).applyMatrix4(child.matrixWorld);
       const p1 = new THREE.Vector3(pos.getX(i1), pos.getY(i1), pos.getZ(i1)).applyMatrix4(child.matrixWorld);
       const p2 = new THREE.Vector3(pos.getX(i2), pos.getY(i2), pos.getZ(i2)).applyMatrix4(child.matrixWorld);
       const facePl = CsgPlane.fromPoints(p0, p1, p2);
       if (!facePl) continue;
-      polys.push(new CsgPolygon([readVert(i0, facePl.normal), readVert(i1, facePl.normal), readVert(i2, facePl.normal)]));
+      polys.push(new CsgPolygon([readVert(i0, facePl.normal), readVert(i1, facePl.normal), readVert(i2, facePl.normal)], facePl));
     }
   });
   return polys;
@@ -268,11 +280,12 @@ export function performCsgBoolean(objA, objB, op = "union") {
   const { geometry, center } = polygonsToGeometry(outPolys);
   let baseMat = null;
   objA.traverse((c) => {
-    if (!baseMat && c.isMesh && !c.userData.isWireOverlay && !c.userData.isLightProxy) {
-      baseMat = c.userData.originalMaterial || c.material;
+    if (!baseMat && c.isMesh && !c.userData.isWireOverlay && !c.userData.isLightProxy && !c.userData.isVertexHandle) {
+      const raw = c.userData.originalMaterial || c.material;
+      baseMat = Array.isArray(raw) ? raw[0] : raw;
     }
   });
-  const mat = baseMat ? baseMat.clone() : new THREE.MeshStandardMaterial({ color: 0x9aa4b8, roughness: 0.55, metalness: 0.12 });
+  const mat = baseMat?.clone ? baseMat.clone() : new THREE.MeshStandardMaterial({ color: 0x9aa4b8, roughness: 0.55, metalness: 0.12 });
   const mesh = new THREE.Mesh(geometry, mat);
   mesh.position.copy(center);
   mesh.castShadow = true;

@@ -59,6 +59,13 @@ assertFiniteGeometry(rock, "Rock");
 const rockTopo = computeObjectTopologyMetrics(rock);
 assert.equal(rockTopo.isWatertight, true, "Stylized Rock must be watertight");
 
+const overlapGroup = new THREE.Group();
+overlapGroup.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial()));
+overlapGroup.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial()));
+const overlapTopo = computeObjectTopologyMetrics(overlapGroup);
+assert.equal(overlapTopo.isWatertight, true, "Overlapping separate watertight meshes must not collide edge keys");
+assert.equal(overlapTopo.nonManifoldEdges, 0, "Overlapping meshes must report 0 non-manifold edges");
+
 for (const [key, pts] of Object.entries(LATHE_PRESETS)) {
   const lathe = createLatheMeshFromPoints(pts, { name: `Lathe_${key}`, segments: 24 });
   assertFiniteGeometry(lathe, `Lathe_${key}`);
@@ -147,6 +154,26 @@ try {
     body: JSON.stringify({ prompt: "iron helmet" }),
   });
   assert.equal(noKeyResp.status, 400);
+
+  // Security & RFC 9110 suffix range checks
+  for (const blockedPath of ["/.env", "/server.js", "/scripts/audit.mjs", "/package.json"]) {
+    const blocked = await fetch(`http://127.0.0.1:${port}${blockedPath}`);
+    assert.equal(blocked.status, 403, `Expected 403 for ${blockedPath}, got ${blocked.status}`);
+  }
+  const ssrfResp = await fetch(`http://127.0.0.1:${port}/api/ai3d/generate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ provider: "worker", mode: "text", prompt: "sword", workerUrl: "file:///etc/passwd" }),
+  });
+  assert.equal(ssrfResp.status, 400, "file:// workerUrl must be rejected with 400");
+
+  const fullHtml = await htmlResp.text();
+  const suffixResp = await fetch(`http://127.0.0.1:${port}/`, {
+    headers: { Range: "bytes=-20" },
+  });
+  assert.equal(suffixResp.status, 206, "Suffix Range bytes=-20 must return 206");
+  const suffixText = await suffixResp.text();
+  assert.equal(suffixText, fullHtml.slice(-20), "Suffix Range must return last 20 bytes");
 
   const root = path.resolve(import.meta.dirname, "..");
   assert.equal(fs.existsSync(path.join(root, "textures")), false, "Private textures folder must remain deleted");

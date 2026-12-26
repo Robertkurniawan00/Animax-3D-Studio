@@ -15,7 +15,7 @@ const I18N = {
     "menu.lights": "Pencahayaan",
     "menu.camPresets": "Preset Kamera",
     "act.newScene": "Scene Baru (Humanoid Blockout)",
-    "act.import3d": "Impor 3D (.glb/.fbx/.obj/.stl/.ply/.dae/.3mf)",
+    "act.import3d": "Impor 3D (.glb/.gltf/.fbx/.obj/.stl/.ply/.dae/.3mf)",
     "act.loadHdri": "Muat HDRI Environment (.hdr/.exr)",
     "act.loadRef": "Muat Gambar Referensi 2D",
     "act.exportGlb": "Ekspor .GLB (Game Engine Binary)",
@@ -153,6 +153,9 @@ const I18N = {
     "btn.csgUnion": "CSG Union",
     "btn.csgSub": "CSG Subtract",
     "btn.csgInt": "CSG Intersect",
+    "sec.morphs": "Blendshape / Morph Targets",
+    "morph.none": "Model terpilih tidak memiliki morph targets / blendshape.",
+    "btn.resetMorphs": "Reset Ekspresi",
   },
   en: {
     "menu.file": "File",
@@ -170,7 +173,7 @@ const I18N = {
     "menu.lights": "Lighting",
     "menu.camPresets": "Camera Presets",
     "act.newScene": "New Scene (Humanoid Blockout)",
-    "act.import3d": "Import 3D (.glb/.fbx/.obj/.stl/.ply/.dae/.3mf)",
+    "act.import3d": "Import 3D (.glb/.gltf/.fbx/.obj/.stl/.ply/.dae/.3mf)",
     "act.loadHdri": "Load HDRI Environment (.hdr/.exr)",
     "act.loadRef": "Load 2D Reference Image",
     "act.exportGlb": "Export .GLB (Game Engine Binary)",
@@ -308,6 +311,9 @@ const I18N = {
     "btn.csgUnion": "CSG Union",
     "btn.csgSub": "CSG Subtract",
     "btn.csgInt": "CSG Intersect",
+    "sec.morphs": "Blendshape / Morph Targets",
+    "morph.none": "Selected model has no morph targets / blendshapes.",
+    "btn.resetMorphs": "Reset Expressions",
   },
 };
 
@@ -316,7 +322,7 @@ export function translate(lang, key, vars = null) {
   let str = dict[key] || I18N.id[key] || key;
   if (vars) {
     for (const [k, v] of Object.entries(vars)) {
-      str = str.replace(`{${k}}`, String(v));
+      str = str.replaceAll(`{${k}}`, String(v));
     }
   }
   return str;

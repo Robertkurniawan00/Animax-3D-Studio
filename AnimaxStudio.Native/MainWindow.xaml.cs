@@ -7,7 +7,6 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Microsoft.Win32;
@@ -106,6 +105,7 @@ public partial class MainWindow : Window
         else
         {
             var fallback = GeometryOps.CreatePrefabNode("humanoid", "Starter_Humanoid.001");
+            _heroNode = fallback;
             _sceneNodes.Add(fallback);
             SelectNode(fallback);
         }
@@ -293,8 +293,14 @@ public partial class MainWindow : Window
         }
         else
         {
-            HudSize.Text = "Size: 0.00×0.00×0.00m";
+            HudSize.Text = "Size: 0.00x0.00x0.00m";
             DiagSelected.Text = "Selected: -";
+            DiagTris.Text = "Triangles: -";
+            DiagVerts.Text = "Vertices: -";
+            DiagDims.Text = "Dims: -";
+            DiagAreaVol.Text = "Area / Vol: -";
+            DiagTopo.Text = "Topology: -";
+            DiagParts.Text = "Slots: -";
         }
     }
 
@@ -584,19 +590,29 @@ public partial class MainWindow : Window
         var mat = _selectedNode?.Parts.FirstOrDefault()?.Material;
         if (mat != null)
         {
-            Color c = Color.FromRgb((byte)(mat.BaseColor.X * 255), (byte)(mat.BaseColor.Y * 255), (byte)(mat.BaseColor.Z * 255));
+            Color c = Color.FromRgb(
+                (byte)Math.Clamp((int)MathF.Round(mat.BaseColor.X * 255f), 0, 255),
+                (byte)Math.Clamp((int)MathF.Round(mat.BaseColor.Y * 255f), 0, 255),
+                (byte)Math.Clamp((int)MathF.Round(mat.BaseColor.Z * 255f), 0, 255));
             TxtMatColor.Text = ThemeManager.ToHex(c);
             MatColorPreview.Background = new SolidColorBrush(c);
+            SldRoughness.IsEnabled = true;
+            SldMetallic.IsEnabled = true;
             SldRoughness.Value = mat.Roughness;
             SldMetallic.Value = mat.Metallic;
             SldEmissive.Value = MathF.Max(mat.Emissive.X, MathF.Max(mat.Emissive.Y, mat.Emissive.Z));
         }
         else if (_selectedNode?.IsPointLight == true)
         {
-            Color c = Color.FromRgb((byte)(_selectedNode.LightColor.X * 255), (byte)(_selectedNode.LightColor.Y * 255), (byte)(_selectedNode.LightColor.Z * 255));
+            Color c = Color.FromRgb(
+                (byte)Math.Clamp((int)MathF.Round(_selectedNode.LightColor.X * 255f), 0, 255),
+                (byte)Math.Clamp((int)MathF.Round(_selectedNode.LightColor.Y * 255f), 0, 255),
+                (byte)Math.Clamp((int)MathF.Round(_selectedNode.LightColor.Z * 255f), 0, 255));
             TxtMatColor.Text = ThemeManager.ToHex(c);
             MatColorPreview.Background = new SolidColorBrush(c);
-            SldEmissive.Value = _selectedNode.LightIntensity / 2.5f;
+            SldRoughness.IsEnabled = false;
+            SldMetallic.IsEnabled = false;
+            SldEmissive.Value = Math.Clamp(_selectedNode.LightIntensity / 2.5f, SldEmissive.Minimum, SldEmissive.Maximum);
         }
         _suppressUiEvents = false;
     }
@@ -616,15 +632,14 @@ public partial class MainWindow : Window
         if (_suppressUiEvents || _selectedNode == null) return;
         if (_selectedNode.IsPointLight)
         {
-            _selectedNode.LightIntensity = (float)(SldEmissive.Value * 2.5 + 0.5);
+            if (sender == SldEmissive) _selectedNode.LightIntensity = (float)(SldEmissive.Value * 2.5);
             return;
         }
         foreach (var p in _selectedNode.Parts)
         {
-            p.Material.Roughness = (float)SldRoughness.Value;
-            p.Material.Metallic = (float)SldMetallic.Value;
-            float em = (float)SldEmissive.Value;
-            p.Material.Emissive = p.Material.BaseColor * em;
+            if (sender == SldRoughness) p.Material.Roughness = (float)SldRoughness.Value;
+            else if (sender == SldMetallic) p.Material.Metallic = (float)SldMetallic.Value;
+            else if (sender == SldEmissive) p.Material.Emissive = p.Material.BaseColor * (float)SldEmissive.Value;
         }
     }
 
@@ -813,8 +828,11 @@ public partial class MainWindow : Window
             return;
         }
         if (ViewportHost.EditMode) ExitEditMode();
-        PushUndoSnapshot();
+        var prevSnapshot = _sceneNodes.ConvertAll(n => n.CloneDeep());
         if (!op(_selectedNode)) { ShowToast(failMsg); return; }
+        _undoStack.Add(prevSnapshot);
+        if (_undoStack.Count > 30) _undoStack.RemoveAt(0);
+        _redoStack.Clear();
         _topoCache.Remove(_selectedNode.Id);
         SyncTransformInputs();
         SyncModifierInputs();

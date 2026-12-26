@@ -148,7 +148,8 @@ function groundGroupToZero(group) {
 }
 
 export function applyHumanoidPose(obj, poseKey = "apose") {
-  const pose = HUMANOID_POSES[poseKey] || HUMANOID_POSES.apose;
+  const safeKey = Object.prototype.hasOwnProperty.call(HUMANOID_POSES, poseKey) ? poseKey : "apose";
+  const pose = HUMANOID_POSES[safeKey];
   let updated = 0;
   obj.traverse((child) => {
     if (child.isBone && pose[child.name]) {
@@ -158,7 +159,7 @@ export function applyHumanoidPose(obj, poseKey = "apose") {
     }
   });
   if (updated > 0) {
-    obj.userData.activePose = poseKey;
+    obj.userData.activePose = safeKey;
     obj.updateMatrixWorld(true);
   }
   return updated > 0;
@@ -169,9 +170,10 @@ export function createHumanoidBlockout({ height = 1.7, bulk = 1.0, headRatio = 1
   group.name = "Humanoid_Blockout";
   group.userData.isHumanoidRig = true;
 
-  const s = height / 1.7;
-  const b = bulk;
-  const hScale = headRatio;
+  const safeH = Math.max(0.2, Number(height) || 1.7);
+  const s = safeH / 1.7;
+  const b = Math.max(0.3, Number(bulk) || 1.0);
+  const hScale = Math.max(0.5, Number(headRatio) || 1.0);
 
   const skinMat = makePbrMat(0xe2b49a, 0.62, 0.02);
   const clothMat = makePbrMat(0x3f6ea6, 0.72, 0.05);
@@ -253,15 +255,18 @@ export function createModularSword({ bladeLength = 0.9, bladeWidth = 0.085, guar
   grip.position.y = 0.06 + gripLen * 0.5;
   group.add(grip);
 
+  const safeBladeWidth = Math.max(0.02, Number(bladeWidth) || 0.085);
+  const safeBladeLen = Math.max(0.3, Number(bladeLength) || 0.9);
+  const safeGuardW = Math.max(0.08, Number(guardWidth) || 0.3);
   const guardY = 0.06 + gripLen;
-  const guard = finalizePart(new THREE.Mesh(new THREE.BoxGeometry(guardWidth, 0.036, 0.062), goldMat), "Crossguard");
+  const guard = finalizePart(new THREE.Mesh(new THREE.BoxGeometry(safeGuardW, 0.036, 0.062), goldMat), "Crossguard");
   guard.position.y = guardY;
   group.add(guard);
 
-  const bw = bladeWidth * 0.5;
-  const bd = Math.max(0.014, bladeWidth * 0.22);
-  const bodyLen = Math.max(0.3, bladeLength * 0.8);
-  const tipLen = Math.max(0.1, bladeLength * 0.2);
+  const bw = safeBladeWidth * 0.5;
+  const bd = Math.max(0.014, safeBladeWidth * 0.22);
+  const bodyLen = Math.max(0.3, safeBladeLen * 0.8);
+  const tipLen = Math.max(0.1, safeBladeLen * 0.2);
 
   const bladeShape = new THREE.Shape();
   bladeShape.moveTo(0, -bd);
@@ -296,20 +301,21 @@ export function createStylizedTree({ height = 1.9, canopyClusters = 4 } = {}) {
   const barkMat = makePbrMat(0x6b472f, 0.88, 0.02, { flatShading: true });
   const leafPalette = [0x3c8d40, 0x4ca64c, 0x2f7536, 0x5ab855];
 
-  const trunkH = height * 0.55;
-  const rBottom = height * 0.075;
-  const rTop = height * 0.034;
+  const safeH = Math.max(0.4, Number(height) || 1.9);
+  const trunkH = safeH * 0.55;
+  const rBottom = safeH * 0.075;
+  const rTop = safeH * 0.034;
 
   const trunk = finalizePart(new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBottom, trunkH, 9, 2), barkMat), "Trunk");
   trunk.position.y = trunkH * 0.5;
   group.add(trunk);
 
-  const count = Math.max(2, Math.min(7, Math.round(canopyClusters)));
+  const count = Math.max(2, Math.min(7, Math.round(Number(canopyClusters) || 4)));
   for (let i = 0; i < count; i++) {
-    const t = count === 1 ? 0.5 : i / (count - 1);
+    const t = i / (count - 1);
     const angle = i * 2.39996;
-    const spread = i === 0 ? 0 : height * (0.14 + 0.05 * Math.sin(i * 1.7));
-    const radius = height * (0.28 - t * 0.08);
+    const spread = i === 0 ? 0 : safeH * (0.14 + 0.05 * Math.sin(i * 1.7));
+    const radius = safeH * (0.28 - t * 0.08);
     const leafGeo = new THREE.IcosahedronGeometry(radius, 1);
     const leafMat = makePbrMat(leafPalette[i % leafPalette.length], 0.82, 0.02, { flatShading: true });
     const leaf = finalizePart(new THREE.Mesh(leafGeo, leafMat), `Canopy_${i + 1}`);

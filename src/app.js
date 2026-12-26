@@ -25,7 +25,6 @@ import { performCsgBoolean } from "./csg.js";
 import { fetchAiProviderStatus, requestConceptImage, requestAi3dModel } from "./aiBridge.js";
 import {
   MAX_EDIT_VERTICES,
-  MAX_MOD_VERTICES,
   initBaseGeometryData,
   resolveSingleEditableMesh,
   buildVertexHandleOverlay,
@@ -293,7 +292,7 @@ let transformBeforeDrag = null;
 let lastGizmoDragEnd = 0;
 
 transformControls.addEventListener("dragging-changed", (event) => {
-  orbit.enabled = !event.value;
+  orbit.enabled = !event.value && !state.paintMode;
   if (event.value) {
     if (state.mode === "object" && state.selectedObject) {
       transformBeforeDrag = captureTransform(state.selectedObject);
@@ -866,7 +865,14 @@ function disposeMaterialAndTextures(mat) {
     mat.forEach(disposeMaterialAndTextures);
     return;
   }
-  ["map", "normalMap", "roughnessMap", "metalnessMap", "emissiveMap", "aoMap"].forEach((prop) => {
+  [
+    "map", "alphaMap", "normalMap", "bumpMap", "displacementMap",
+    "roughnessMap", "metalnessMap", "emissiveMap", "aoMap", "lightMap",
+    "clearcoatMap", "clearcoatNormalMap", "clearcoatRoughnessMap",
+    "transmissionMap", "thicknessMap", "sheenColorMap", "sheenRoughnessMap",
+    "specularColorMap", "specularIntensityMap", "iridescenceMap",
+    "iridescenceThicknessMap", "anisotropyMap", "envMap",
+  ].forEach((prop) => {
     if (mat[prop] && typeof mat[prop].dispose === "function") {
       mat[prop].dispose();
     }
@@ -877,7 +883,7 @@ function disposeMaterialAndTextures(mat) {
 function disposeObjectTree(root) {
   root.traverse((child) => {
     if (child.isMesh) {
-      if (child.userData.isWireOverlay) {
+      if (child.userData.isWireOverlay || child.userData.isVertexHandle) {
         child.material?.dispose();
         return;
       }
@@ -889,6 +895,8 @@ function disposeObjectTree(root) {
       const orig = child.userData.originalMaterial;
       if (orig && orig !== clayMaterial && orig !== normalDebugMaterial && orig !== wireframeSharedMaterial && orig !== uvCheckerMaterial) {
         disposeMaterialAndTextures(orig);
+      } else if (!orig && child.userData.isLightProxy) {
+        disposeMaterialAndTextures(child.material);
       }
     }
   });
@@ -921,6 +929,7 @@ function loadHeroCharacter(filename) {
   loadingText.textContent = `${state.lang === "en" ? "Loading 3D model" : "Memuat model 3D"} (${filename})...`;
 
   if (heroCharacterObject) {
+    setupAnimations(null, []);
     if (state.selectedObject === heroCharacterObject) selectObject(null);
     scene.remove(heroCharacterObject);
     state.sceneObjects = state.sceneObjects.filter((o) => o !== heroCharacterObject);
@@ -928,8 +937,9 @@ function loadHeroCharacter(filename) {
     heroCharacterObject = null;
   }
 
+  const safeUrl = "./" + filename.split(/[\\/]/).map((s) => encodeURIComponent(s)).join("/");
   loadGlbUrl(
-    `./${encodeURIComponent(filename)}`,
+    safeUrl,
     (gltf) => {
       const wrapper = new THREE.Group();
       wrapper.name = filename.replace(/^.*[\\/]/, "").replace(/\.[^/.]+$/, "") || "Studio_Model";
@@ -968,7 +978,7 @@ function loadHeroCharacter(filename) {
     () => {
       loadingOverlay.classList.add("hidden");
       if (!heroCharacterObject) {
-        const starter = spawnPrefabObject("humanoid", true);
+        spawnPrefabObject("humanoid", true);
         switchInspectorTab("create");
         showToast("Starter humanoid ready - create, import, or generate 3D", "info");
       } else {
@@ -1029,7 +1039,6 @@ function createPrimitive(type, customName = null, skipUndo = false) {
 
 function handleDisk3DImport(file) {
   showToast(`Importing ${file.name}...`);
-  state.activeCharacterFile = file.name;
   import3DFileFromDisk(
     file,
     (root, animations) => {
@@ -1066,10 +1075,12 @@ function selectObject(obj) {
 
   if (obj) {
     transformControls.attach(obj);
+    transformHelper.visible = !state.quadView && !recState.active;
     refreshSelectionHelpers();
     statusSelected.textContent = obj.name;
   } else {
     transformControls.detach();
+    transformHelper.visible = false;
     exactBoundsBox.visible = false;
     hudBounds.textContent = "--";
     statusSelected.textContent = "None";
@@ -1109,6 +1120,13 @@ function deleteSelectedObject() {
     return;
   }
   if (state.mode === "edit") exitEditMode();
+  if (isolatePrevVis && state.sceneObjects.every((o) => o === obj || o.isPointLight || !o.visible)) {
+    state.sceneObjects.forEach((o) => {
+      if (isolatePrevVis.has(o)) o.visible = isolatePrevVis.get(o);
+    });
+    document.getElementById("pedestalToggle").checked = pedestalGroup.visible;
+    isolatePrevVis = null;
+  }
   scene.remove(obj);
   state.sceneObjects = state.sceneObjects.filter((o) => o !== obj);
   pushUndo({ type: "delete", object: obj });
@@ -1121,27 +1139,39 @@ function duplicateSelectedObject() {
   const src = state.selectedObject;
   if (!src) return;
   if (src === heroCharacterObject) {
-    showToast(state.lang === "en" ? "Hero duplication disabled to protect browser RAM" : "Duplikasi karakter 1.33M tris dinonaktifkan untuk menjaga RAM browser", "info");
+    showToast(state.lang === "en" ? "Hero duplication disabled to protect browser RAM" : "Duplikasi karakter utama dinonaktifkan untuk menjaga RAM browser", "info");
     return;
   }
   if (state.mode === "edit") exitEditMode();
 
   const clone = src.clone();
+  const toStrip = [];
   clone.traverse((child) => {
-    if (child.isMesh && !child.userData.isWireOverlay && !child.userData.isLightProxy) {
+    if (child.userData.isWireOverlay || child.userData.isVertexHandle) {
+      toStrip.push(child);
+    } else if (child.userData.isLightProxy) {
+      child.geometry = child.geometry.clone();
+      child.material = child.material.clone();
+    } else if (child.isMesh) {
       child.geometry = child.geometry.clone();
       const orig = child.userData.originalMaterial || child.material;
-      child.material = orig.clone();
+      child.material = Array.isArray(orig) ? orig.map((m) => m.clone()) : orig.clone();
       child.userData.originalMaterial = child.material;
       delete child.userData.overlayMesh;
+      delete child.userData.originalGeometry;
       delete child.userData.toonMaterial;
       initBaseGeometryData(child);
     }
   });
+  toStrip.forEach((n) => n.parent?.remove(n));
   clone.position.x += 0.45;
   clone.position.z += 0.45;
-  clone.name = `${src.name.split(".")[0]}.${String(state.objectCounter++).padStart(3, "0")}`;
+  const baseName = src.name.replace(/\.\d{3}$/, "");
+  clone.name = `${baseName}.${String(state.objectCounter++).padStart(3, "0")}`;
   clone.userData.isSceneObject = true;
+  delete clone.userData.isPedestal;
+  if (src.userData.isPedestal) clone.userData.primitiveType = "cylinder";
+  delete clone.userData.cachedTopo;
 
   registerSceneObject(clone, { toastMsg: `Duplicated ${clone.name}` });
 }
@@ -1160,13 +1190,24 @@ function applyTransformSnapshot(obj, snap) {
 
 function pushUndo(action) {
   state.undoStack.push(action);
-  if (state.undoStack.length > 40) state.undoStack.shift();
+  if (state.undoStack.length > 40) {
+    const evicted = state.undoStack.shift();
+    if (evicted?.type === "delete" && evicted.object && !state.sceneObjects.includes(evicted.object)) {
+      disposeObjectTree(evicted.object);
+    }
+  }
+  state.redoStack.forEach((dropped) => {
+    if (dropped?.type === "add" && dropped.object && !state.sceneObjects.includes(dropped.object)) {
+      disposeObjectTree(dropped.object);
+    }
+  });
   state.redoStack = [];
 }
 
 function applyHistoryAction(action, isUndo) {
   if (action.type === "transform") {
     applyTransformSnapshot(action.object, isUndo ? action.before : action.after);
+    refreshEngineAndCodeIfVisible();
     return;
   }
   const shouldRestore = (action.type === "delete" && isUndo) || (action.type === "add" && !isUndo);
@@ -1178,9 +1219,10 @@ function applyHistoryAction(action, isUndo) {
   } else {
     scene.remove(action.object);
     state.sceneObjects = state.sceneObjects.filter((o) => o !== action.object);
-    if (state.selectedObject === action.object) selectObject(heroCharacterObject || null);
     recomputeCachedSceneStats();
-    renderOutliner();
+    if (state.selectedObject === action.object) selectObject(heroCharacterObject || null);
+    else renderOutliner();
+    refreshEngineAndCodeIfVisible();
   }
 }
 
@@ -1228,6 +1270,7 @@ function toggleEditMode() {
 }
 
 function enterEditMode(mesh) {
+  if (state.paintMode) setPaintMode(false);
   state.mode = "edit";
   state.editTargetMesh = mesh;
   transformControls.detach();
@@ -1258,6 +1301,7 @@ function exitEditMode() {
   state.mode = "object";
   if (state.selectedObject) {
     transformControls.attach(state.selectedObject);
+    transformHelper.visible = !state.quadView && !recState.active;
     refreshSelectionHelpers();
   }
   updateModeUI();
@@ -1268,10 +1312,12 @@ function selectVertexHandle(handle) {
   state.selectedVertexHandle = handle;
   if (handle) {
     handle.material.color.setHex(0x00ffaa);
-    transformControls.setMode("translate");
+    setTransformTool("translate");
     transformControls.attach(handle);
+    transformHelper.visible = !state.quadView && !recState.active;
   } else {
     transformControls.detach();
+    transformHelper.visible = false;
   }
 }
 
@@ -1394,8 +1440,78 @@ function syncTransformInputs() {
   statRig.textContent = obj.isPointLight ? "Point Light" : stats.hasSkin ? "Skinned / Rigged" : "Unrigged (Static)";
 }
 
+// ==================== MORPH TARGET / BLENDSHAPE INSPECTOR ====================
+function collectMorphTargetEntries(root) {
+  const map = new Map();
+  if (!root || root.isPointLight) return [];
+  root.traverse((c) => {
+    if (!c.isMesh || !c.morphTargetDictionary || !c.morphTargetInfluences) return;
+    for (const [name, idx] of Object.entries(c.morphTargetDictionary)) {
+      if (!map.has(name)) map.set(name, []);
+      map.get(name).push({ mesh: c, idx });
+    }
+  });
+  return Array.from(map.entries());
+}
+
+function syncMorphTargetsUi() {
+  const noneNote = document.getElementById("morphNoneNote");
+  const ctrlWrap = document.getElementById("morphControlsWrap");
+  const listEl = document.getElementById("morphSlidersList");
+  if (!noneNote || !ctrlWrap || !listEl) return;
+
+  const entries = collectMorphTargetEntries(state.selectedObject);
+  if (!entries.length) {
+    noneNote.classList.remove("hidden");
+    ctrlWrap.classList.add("hidden");
+    listEl.innerHTML = "";
+    return;
+  }
+
+  noneNote.classList.add("hidden");
+  ctrlWrap.classList.remove("hidden");
+  listEl.innerHTML = "";
+  entries.slice(0, 64).forEach(([name, targets]) => {
+    const val = Number(targets[0].mesh.morphTargetInfluences[targets[0].idx] || 0);
+    const group = document.createElement("div");
+    group.className = "slider-group";
+    const row = document.createElement("div");
+    row.className = "row-between";
+    const lbl = document.createElement("span");
+    lbl.textContent = name;
+    const code = document.createElement("code");
+    code.textContent = val.toFixed(2);
+    row.append(lbl, code);
+    const range = document.createElement("input");
+    range.type = "range";
+    range.min = "0";
+    range.max = "1";
+    range.step = "0.01";
+    range.value = String(val);
+    range.addEventListener("input", () => {
+      const next = parseFloat(range.value) || 0;
+      code.textContent = next.toFixed(2);
+      targets.forEach(({ mesh, idx }) => {
+        mesh.morphTargetInfluences[idx] = next;
+      });
+    });
+    group.append(row, range);
+    listEl.appendChild(group);
+  });
+}
+
+document.getElementById("btnResetMorphs")?.addEventListener("click", () => {
+  const entries = collectMorphTargetEntries(state.selectedObject);
+  entries.forEach(([, targets]) => {
+    targets.forEach(({ mesh, idx }) => { mesh.morphTargetInfluences[idx] = 0; });
+  });
+  syncMorphTargetsUi();
+  showToast("Expressions / blendshapes reset");
+});
+
 function syncInspectorAll() {
   syncTransformInputs();
+  syncMorphTargetsUi();
   const obj = state.selectedObject;
   const isLight = Boolean(obj?.isPointLight);
   const mat = !isLight ? getFirstEditableMeshMaterial(obj) : null;
@@ -1580,12 +1696,13 @@ function loadCameraBookmark(slotIdx) {
 }
 
 function toggleQuadView() {
+  if (!state.quadView && state.paintMode) setPaintMode(false);
   state.quadView = !state.quadView;
   document.getElementById("quadOverlay").classList.toggle("hidden", !state.quadView);
   document.getElementById("btnQuadView").classList.toggle("active", state.quadView);
   axisCanvas.classList.toggle("hidden", state.quadView);
   transformControls.enabled = !state.quadView;
-  transformHelper.visible = !state.quadView && Boolean(state.selectedObject);
+  transformHelper.visible = !state.quadView && !recState.active && Boolean(state.selectedObject);
   if (!state.quadView) {
     renderer.setScissorTest(false);
     resizeViewport();
@@ -1689,7 +1806,7 @@ function updateHudText() {
 }
 
 // ==================== 360° TURNTABLE VIDEO RECORDER ====================
-const recState = { active: false, recorder: null, stream: null, chunks: [], elapsed: 0, duration: 6.0, startRotY: 0, prevHelpers: null };
+const recState = { active: false, targetObj: null, recorder: null, stream: null, chunks: [], elapsed: 0, duration: 6.0, startRotY: 0, prevHelpers: null };
 
 function getActiveAssetSlug() {
   const raw = state.selectedObject?.name || "animax_asset";
@@ -1717,6 +1834,7 @@ function toggleTurntableRecording() {
 
   recState.chunks = [];
   recState.elapsed = 0;
+  recState.targetObj = target;
   recState.startRotY = target.rotation.y;
   recState.active = true;
 
@@ -1747,12 +1865,13 @@ function toggleTurntableRecording() {
 function stopTurntableRecording() {
   if (!recState.active) return;
   recState.active = false;
-  const target = heroCharacterObject || state.selectedObject;
+  const target = recState.targetObj || heroCharacterObject || state.selectedObject;
   if (target) target.rotation.y = recState.startRotY;
+  recState.targetObj = null;
 
   if (recState.prevHelpers) {
-    exactBoundsBox.visible = recState.prevHelpers.boundsVis;
-    transformHelper.visible = recState.prevHelpers.gizmoVis;
+    exactBoundsBox.visible = recState.prevHelpers.boundsVis && Boolean(state.selectedObject);
+    transformHelper.visible = !state.quadView && Boolean(state.selectedObject) && recState.prevHelpers.gizmoVis;
     recState.prevHelpers = null;
   }
   if (recState.recorder && recState.recorder.state !== "inactive") {
@@ -1882,7 +2001,10 @@ function loadStudioSetupJSON(file) {
         document.getElementById("worldBg").value = data.background;
       }
       if (data.lighting) applyLightingPreset(data.lighting);
-      if (data.matcapPreset) state.matcapPreset = data.matcapPreset;
+      if (data.matcapPreset) {
+        state.matcapPreset = data.matcapPreset;
+        document.querySelectorAll("#matcapGroup .chip").forEach((c) => c.classList.toggle("active", c.dataset.matcap === data.matcapPreset));
+      }
       if (typeof data.exposure === "number") {
         renderer.toneMappingExposure = data.exposure;
         document.getElementById("worldExposure").value = data.exposure;
@@ -1909,7 +2031,6 @@ function loadStudioSetupJSON(file) {
       }
       if (typeof data.gridVisible === "boolean") {
         gridHelper.visible = data.gridVisible;
-        axesHelper.visible = data.gridVisible;
         document.getElementById("gridToggle").checked = data.gridVisible;
       }
       if (typeof data.showBounds === "boolean") setToggleState("showBounds", "boundsToggle", "btnBounds", data.showBounds, refreshSelectionHelpers);
@@ -1917,6 +2038,7 @@ function loadStudioSetupJSON(file) {
       if (typeof data.wireOverlay === "boolean") {
         state.wireOverlay = data.wireOverlay;
         document.getElementById("wireOverlayToggle").checked = data.wireOverlay;
+        if (!data.shading) state.sceneObjects.forEach(applyShadingToObject);
       }
       if (typeof data.worldShadows === "boolean") {
         document.getElementById("worldShadows").checked = data.worldShadows;
@@ -1935,7 +2057,19 @@ function loadStudioSetupJSON(file) {
       }
       if (data.camera?.pos && data.camera?.target) startCameraTween(new THREE.Vector3(...data.camera.pos), new THREE.Vector3(...data.camera.target));
 
-      state.sceneObjects.filter((o) => !o.userData.isHeroCharacter && !o.userData.isPedestal).forEach((o) => scene.remove(o));
+      if (recState.active) stopTurntableRecording();
+      if (state.mode === "edit") exitEditMode();
+      if (state.paintMode) setPaintMode(false);
+      isolatePrevVis = null;
+      state.undoStack = [];
+      state.redoStack = [];
+      if (state.selectedObject && !state.selectedObject.userData.isHeroCharacter && !state.selectedObject.userData.isPedestal) {
+        selectObject(heroCharacterObject || null);
+      }
+      state.sceneObjects.filter((o) => !o.userData.isHeroCharacter && !o.userData.isPedestal).forEach((o) => {
+        scene.remove(o);
+        disposeObjectTree(o);
+      });
       state.sceneObjects = state.sceneObjects.filter((o) => o.userData.isHeroCharacter || o.userData.isPedestal);
 
       (data.objects || []).forEach((item) => {
@@ -1949,6 +2083,7 @@ function loadStudioSetupJSON(file) {
         target.rotation.set(...item.rotation);
         target.scale.fromArray(item.scale);
         target.visible = item.visible !== false;
+        if (target === pedestalGroup) document.getElementById("pedestalToggle").checked = target.visible;
         if (item.light && target.isPointLight) {
           target.color.set(item.light.color);
           target.intensity = item.light.intensity;
@@ -2077,7 +2212,8 @@ function paintMeshAtClientPos(clientX, clientY) {
 
 canvas.addEventListener("pointerdown", (e) => {
   pointerDownPos = { x: e.clientX, y: e.clientY };
-  if (state.paintMode && e.button === 0 && !state.quadView) {
+  const startPaintObj = state.selectedObject;
+  if (state.paintMode && e.button === 0 && !state.quadView && startPaintObj) {
     paintStrokeActive = true;
     paintMeshAtClientPos(e.clientX, e.clientY);
   }
@@ -2089,11 +2225,11 @@ canvas.addEventListener("pointermove", (e) => {
   }
 });
 
+window.addEventListener("pointerup", () => {
+  paintStrokeActive = false;
+});
+
 canvas.addEventListener("pointerup", (e) => {
-  if (paintStrokeActive) {
-    paintStrokeActive = false;
-    return;
-  }
   if (e.button !== 0 || state.quadView || state.paintMode) return;
   const dist = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
   if (dist > 5 || transformControls.dragging || performance.now() - lastGizmoDragEnd < 150) return;
@@ -2172,7 +2308,7 @@ document.querySelectorAll("[data-action]").forEach((btn) => {
     else if (act.startsWith("export-")) runMultiFormatExport(act.replace("export-", ""), document.getElementById("exportScopeSelect").value);
     else if (act === "save-json") saveStudioSetupJSON();
     else if (act === "load-json") document.getElementById("fileLoadJson").click();
-    else if (act === "render-png") triggerPngCapture().then(() => showToast("PNG Snapshot saved!", "success"));
+    else if (act === "render-png") runPngCaptureWithToast();
     else if (act === "model-sheet") triggerModelSheet();
     else if (act === "render-pack") triggerTurnaroundPack();
     else if (act === "record-turntable") toggleTurntableRecording();
@@ -2208,8 +2344,14 @@ document.getElementById("cameraGroup").addEventListener("click", (e) => {
   if (btn) applyCameraPreset(btn.dataset.cam);
 });
 
+function runPngCaptureWithToast() {
+  triggerPngCapture()
+    .then(() => showToast("PNG Snapshot saved!", "success"))
+    .catch((err) => showToast(`PNG capture failed: ${err?.message || err}`, "error"));
+}
+
 document.getElementById("ecoModeToggle").addEventListener("change", (e) => setEcoMode(e.target.checked));
-document.getElementById("captureBtn").addEventListener("click", () => triggerPngCapture().then(() => showToast("PNG Snapshot saved!", "success")));
+document.getElementById("captureBtn").addEventListener("click", runPngCaptureWithToast);
 document.getElementById("sheetBtn").addEventListener("click", triggerModelSheet);
 document.getElementById("recordBtn").addEventListener("click", toggleTurntableRecording);
 document.getElementById("btnStopRec").addEventListener("click", stopTurntableRecording);
@@ -2228,6 +2370,11 @@ document.getElementById("themePresetGrid").addEventListener("click", (e) => {
   state.uiTheme = { ...state.uiTheme, preset: presetKey, accent: p.accent, panel: p.panel, bg: p.bg };
   applyUiTheme(state.uiTheme);
   syncThemeModalInputs();
+  const targetBg = p.isLight ? "#d8dde6" : "#141517";
+  scene.background.set(targetBg);
+  document.getElementById("worldBg").value = targetBg;
+  syncBackdropFromColor(scene.background);
+  document.querySelectorAll("#bgGroup .chip").forEach((c) => c.classList.toggle("active", c.dataset.bg === targetBg));
 });
 document.getElementById("themeAccentPicker").addEventListener("input", (e) => {
   state.uiTheme.accent = e.target.value;
@@ -2275,15 +2422,17 @@ document.querySelectorAll(".xyz span").forEach((labelEl) => {
   if (!input || input.tagName !== "INPUT") return;
   labelEl.title = "Drag left/right to scrub (hold Shift for fine control)";
   labelEl.addEventListener("pointerdown", (e) => {
-    if (!state.selectedObject) return;
+    const scrubObj = state.selectedObject;
+    if (!scrubObj) return;
     e.preventDefault();
     const startX = e.clientX;
     const startVal = parseFloat(input.value) || 0;
     const step = parseFloat(input.step) || 0.05;
-    const before = captureTransform(state.selectedObject);
+    const before = captureTransform(scrubObj);
     let moved = false;
 
     const onMove = (ev) => {
+      if (state.selectedObject !== scrubObj) return;
       const dx = ev.clientX - startX;
       if (Math.abs(dx) > 1) moved = true;
       const mult = ev.shiftKey ? 0.1 : 1.0;
@@ -2295,13 +2444,14 @@ document.querySelectorAll(".xyz span").forEach((labelEl) => {
     const onUp = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
-      if (moved && state.selectedObject) {
+      if (moved) {
         pushUndo({
           type: "transform",
-          object: state.selectedObject,
+          object: scrubObj,
           before,
-          after: captureTransform(state.selectedObject),
+          after: captureTransform(scrubObj),
         });
+        syncTransformInputs();
         refreshEngineAndCodeIfVisible();
       }
     };
@@ -2320,6 +2470,7 @@ document.getElementById("btnSnap").addEventListener("click", (e) => {
   state.snapEnabled = !state.snapEnabled;
   transformControls.setTranslationSnap(state.snapEnabled ? 0.25 : null);
   transformControls.setRotationSnap(state.snapEnabled ? THREE.MathUtils.degToRad(15) : null);
+  transformControls.setScaleSnap(state.snapEnabled ? 0.1 : null);
   e.currentTarget.classList.toggle("active", state.snapEnabled);
   showToast(`Snap to Grid: ${state.snapEnabled ? "ON" : "OFF"}`);
 });
@@ -2491,7 +2642,12 @@ document.getElementById("bookmarkGrid").addEventListener("click", (e) => {
 
 ["Pos", "Rot", "Scl"].forEach((prop) => {
   ["X", "Y", "Z"].forEach((axis) => {
-    document.getElementById(`inp${prop}${axis}`).addEventListener("input", (e) => {
+    const inp = document.getElementById(`inp${prop}${axis}`);
+    let beforeSnap = null;
+    inp.addEventListener("focus", () => {
+      if (state.selectedObject) beforeSnap = captureTransform(state.selectedObject);
+    });
+    inp.addEventListener("input", (e) => {
       const obj = state.selectedObject;
       if (!obj) return;
       const val = parseFloat(e.target.value);
@@ -2501,6 +2657,15 @@ document.getElementById("bookmarkGrid").addEventListener("click", (e) => {
       else if (prop === "Rot") obj.rotation[key] = THREE.MathUtils.degToRad(val);
       else if (prop === "Scl") obj.scale[key] = Math.max(0.01, val);
       refreshSelectionHelpers();
+    });
+    inp.addEventListener("change", () => {
+      const obj = state.selectedObject;
+      if (obj && beforeSnap) {
+        pushUndo({ type: "transform", object: obj, before: beforeSnap, after: captureTransform(obj) });
+        beforeSnap = captureTransform(obj);
+      }
+      syncTransformInputs();
+      refreshEngineAndCodeIfVisible();
     });
   });
 });
@@ -2592,7 +2757,6 @@ document.getElementById("pedestalToggle").addEventListener("change", (e) => {
 });
 document.getElementById("gridToggle").addEventListener("change", (e) => {
   gridHelper.visible = e.target.checked;
-  axesHelper.visible = e.target.checked;
 });
 
 document.getElementById("btnLoadRef").addEventListener("click", () => document.getElementById("fileLoadRef").click());
@@ -2620,8 +2784,12 @@ document.getElementById("refOpacity").addEventListener("input", (e) => {
 
 document.getElementById("btnModApply").addEventListener("click", () => {
   if (state.selectedObject?.isMesh) {
+    state.selectedObject.userData.cachedTopo = null;
     initBaseGeometryData(state.selectedObject);
+    recomputeCachedSceneStats();
+    refreshSelectionHelpers();
     syncInspectorAll();
+    refreshEngineAndCodeIfVisible();
     showToast("Modifiers applied!", "success");
   }
 });
@@ -2978,7 +3146,7 @@ window.addEventListener("keydown", (e) => {
     else closeCommandPalette();
     return;
   }
-  if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return;
+  if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
   const key = e.key.toLowerCase();
 
   if (e.ctrlKey && e.altKey && key === "q") {
@@ -2987,7 +3155,8 @@ window.addEventListener("keydown", (e) => {
     return;
   }
   if (e.ctrlKey || e.metaKey) {
-    if (key === "z") { e.preventDefault(); undo(); }
+    if (key === "z" && e.shiftKey) { e.preventDefault(); redo(); }
+    else if (key === "z") { e.preventDefault(); undo(); }
     else if (key === "y") { e.preventDefault(); redo(); }
     return;
   }
@@ -3000,6 +3169,13 @@ window.addEventListener("keydown", (e) => {
     helpModal.classList.add("hidden");
     themeModal.classList.add("hidden");
     closeCommandPalette();
+    if (state.mode === "edit") exitEditMode();
+    if (state.paintMode) setPaintMode(false);
+    if (isolatePrevVis) toggleIsolateSelected();
+    return;
+  }
+  if (e.key === "?" || (e.shiftKey && key === "/")) {
+    helpModal.classList.toggle("hidden");
     return;
   }
   if (e.key === "/") {
@@ -3007,15 +3183,11 @@ window.addEventListener("keydown", (e) => {
     toggleIsolateSelected();
     return;
   }
-  if (e.key === "?" || (e.shiftKey && key === "/")) {
-    helpModal.classList.toggle("hidden");
-    return;
-  }
 
   switch (key) {
     case "g": setTransformTool("translate"); break;
-    case "r": setTransformTool("rotate"); break;
-    case "s": setTransformTool("scale"); break;
+    case "r": if (state.mode !== "edit") setTransformTool("rotate"); break;
+    case "s": if (state.mode !== "edit") setTransformTool("scale"); break;
     case "f": frameSelectedObject(); break;
     case "t":
       document.getElementById("toolbarLeft").classList.toggle("hidden");
@@ -3028,7 +3200,7 @@ window.addEventListener("keydown", (e) => {
       break;
     case "tab": e.preventDefault(); toggleEditMode(); break;
     case "x":
-    case "delete": deleteSelectedObject(); break;
+    case "delete": if (state.mode !== "edit") deleteSelectedObject(); break;
     case "1": applyCameraPreset("front"); break;
     case "3": applyCameraPreset("right"); break;
     case "7": applyCameraPreset("top"); break;
@@ -3044,24 +3216,23 @@ function renderViewportFrame() {
   if (!state.quadView) {
     renderer.setScissorTest(false);
     renderer.setViewport(0, 0, w, h);
-    camera.aspect = w / h;
-    camera.updateProjectionMatrix();
     renderer.render(scene, camera);
     return;
   }
 
   const hw = Math.floor(w / 2);
   const hh = Math.floor(h / 2);
+  const rw = Math.max(1, w - hw);
+  const th = Math.max(1, h - hh);
   const halfH = Math.max(0.6, camera.position.distanceTo(orbit.target) * 0.42);
-  const halfW = halfH * (hw / Math.max(1, hh));
-
-  [orthoFront, orthoRight, orthoTop].forEach((cam) => {
-    cam.left = -halfW;
-    cam.right = halfW;
+  const setOrthoAspect = (cam, pw, ph) => {
+    const aspectW = halfH * (pw / Math.max(1, ph));
+    cam.left = -aspectW;
+    cam.right = aspectW;
     cam.top = halfH;
     cam.bottom = -halfH;
     cam.updateProjectionMatrix();
-  });
+  };
 
   const tgt = orbit.target;
   orthoFront.position.set(tgt.x, tgt.y, tgt.z + 10);
@@ -3071,25 +3242,34 @@ function renderViewportFrame() {
   orthoTop.position.set(tgt.x, tgt.y + 10, tgt.z + 0.001);
   orthoTop.lookAt(tgt);
 
+  const prevAutoReset = renderer.info.autoReset;
+  renderer.info.autoReset = false;
+  renderer.info.reset();
   renderer.setScissorTest(true);
 
-  camera.aspect = hw / Math.max(1, hh);
+  camera.aspect = hw / th;
   camera.updateProjectionMatrix();
-  renderer.setViewport(0, hh, hw, h - hh);
-  renderer.setScissor(0, hh, hw, h - hh);
+  renderer.setViewport(0, hh, hw, th);
+  renderer.setScissor(0, hh, hw, th);
   renderer.render(scene, camera);
 
-  renderer.setViewport(hw, hh, w - hw, h - hh);
-  renderer.setScissor(hw, hh, w - hw, h - hh);
+  setOrthoAspect(orthoFront, rw, th);
+  renderer.setViewport(hw, hh, rw, th);
+  renderer.setScissor(hw, hh, rw, th);
   renderer.render(scene, orthoFront);
 
+  setOrthoAspect(orthoRight, hw, hh);
   renderer.setViewport(0, 0, hw, hh);
   renderer.setScissor(0, 0, hw, hh);
   renderer.render(scene, orthoRight);
 
-  renderer.setViewport(hw, 0, w - hw, hh);
-  renderer.setScissor(hw, 0, w - hw, hh);
+  setOrthoAspect(orthoTop, rw, hh);
+  renderer.setViewport(hw, 0, rw, hh);
+  renderer.setScissor(hw, 0, rw, hh);
   renderer.render(scene, orthoTop);
+
+  renderer.setScissorTest(false);
+  renderer.info.autoReset = prevAutoReset;
 }
 
 function resizeViewport() {
@@ -3131,14 +3311,17 @@ function animate() {
   if (recState.active) {
     recState.elapsed += dt;
     const progress = Math.min(1, recState.elapsed / recState.duration);
-    const target = heroCharacterObject || state.selectedObject;
+    const target = recState.targetObj || heroCharacterObject || state.selectedObject;
     if (target) target.rotation.y = recState.startRotY + progress * Math.PI * 2;
     document.getElementById("recProgressText").textContent = `Recording 360°... ${Math.round(progress * 100)}%`;
     if (progress >= 1) stopTurntableRecording();
-  } else if (state.turntable && heroCharacterObject) {
-    heroCharacterObject.rotation.y += dt * state.turntableSpeed;
-    if (state.selectedObject === heroCharacterObject && !transformControls.dragging && state.showBounds) {
-      refreshSelectionHelpers();
+  } else if (state.turntable) {
+    const turnTarget = heroCharacterObject || state.selectedObject;
+    if (turnTarget && !turnTarget.isPointLight && !turnTarget.userData.isPedestal) {
+      turnTarget.rotation.y += dt * state.turntableSpeed;
+      if (state.selectedObject === turnTarget && !transformControls.dragging && state.showBounds) {
+        refreshSelectionHelpers();
+      }
     }
   }
 
@@ -3239,9 +3422,8 @@ function initCreateStudio() {
   });
 
   document.getElementById("btnGenLathe").addEventListener("click", () => {
-    const sorted = [...lathePoints].sort((a, b) => a.y - b.y);
     const scale = Number(document.getElementById("prefabScale").value || 1.1);
-    const mesh = createLatheMeshFromPoints(sorted, {
+    const mesh = createLatheMeshFromPoints(lathePoints, {
       name: `Lathe_${String(state.objectCounter++).padStart(3, "0")}`,
       segments: 36,
       heightScale: Math.max(0.6, scale * 0.65),
@@ -3357,11 +3539,21 @@ function initCreateStudio() {
 }
 
 function resetToStarterHumanoidScene() {
+  if (recState.active) stopTurntableRecording();
+  setupAnimations(null, []);
+  if (state.mode === "edit") exitEditMode();
+  if (state.paintMode) setPaintMode(false);
+  isolatePrevVis = null;
+  state.undoStack = [];
+  state.redoStack = [];
+  selectObject(null);
   state.sceneObjects.filter((o) => !o.userData.isPedestal).forEach((o) => {
     scene.remove(o);
     disposeObjectTree(o);
   });
   state.sceneObjects = state.sceneObjects.filter((o) => o.userData.isPedestal);
+  pedestalGroup.visible = true;
+  document.getElementById("pedestalToggle").checked = true;
   heroCharacterObject = null;
   const starter = spawnPrefabObject("humanoid", true);
   starter.position.set(0, 0, 0);
